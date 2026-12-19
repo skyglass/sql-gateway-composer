@@ -70,6 +70,7 @@
 * GH-94: Confirm a Grant Refusal by a Fresh Catalog Read
 * GH-96: Order Buffered Writes with Producer Sessions and Deadlines
 * GH-98: Write Synchronously and Asynchronously with Three Clients
+* GH-100: Run Long Reads Asynchronously and Fetch Their Results Later
 
 ## Bug Fixes
 

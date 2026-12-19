@@ -39,7 +39,7 @@ class MicrometerLongReadMetrics implements LongReadMetrics {
     }
 
     @Override
-    public void resultSize(final long bytes) {
+    public void resultSize(final double bytes) {
         DistributionSummary.builder(RESULT_SIZE).baseUnit("bytes").register(this.registry).record(bytes);
     }
 

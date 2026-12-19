@@ -55,7 +55,8 @@ class LongReadTest {
 
     @Test
     void refusesALimitBelowOne() {
-        assertThatThrownBy(() -> new LongReadAdmission(0, Duration.ofHours(1))).isInstanceOf(IllegalArgumentException.class)
+        final Duration hour = Duration.ofHours(1);
+        assertThatThrownBy(() -> new LongReadAdmission(0, hour)).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageStartingWith("E-SGC-148").hasMessageContaining("max-running-per-client");
     }
 

@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -68,7 +67,8 @@ class JdbcLongReadsTest {
         when(ids.list()).thenReturn(List.of("q-2"));
         aFailedRow();
         final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
-        when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+        final TransactionStatus status = mock(TransactionStatus.class);
+        when(transactions.getTransaction(any())).thenReturn(status);
         this.reads = new JdbcLongReads(this.jdbc, transactions);
     }
 
@@ -97,8 +97,8 @@ class JdbcLongReadsTest {
         final LongRead admitted = LongRead.submitted(new LongRead.Submission("q-3", "k-3", "analyst", "f", NOW));
         final List<List<LongRead>> known = new ArrayList<>();
         final LongReadAdmission.Admission decided = this.reads.admit("analyst", "rewind-bank",
-                new LongReadLease("gw-1", NOW.plusSeconds(10)), reads -> {
-                    known.add(reads);
+                new LongReadLease("gw-1", NOW.plusSeconds(10)), found -> {
+                    known.add(found);
                     return new LongReadAdmission.Admission.Admitted(admitted);
                 });
         assertThat(decided).isEqualTo(new LongReadAdmission.Admission.Admitted(admitted));
@@ -108,7 +108,7 @@ class JdbcLongReadsTest {
         verify(this.statement).param("holder", "gw-1");
 
         this.reads.admit("analyst", "rewind-bank", new LongReadLease("gw-1", NOW),
-                reads -> new LongReadAdmission.Admission.Resent(admitted));
+                found -> new LongReadAdmission.Admission.Resent(admitted));
         verify(this.jdbc).sql(startsWith("INSERT INTO sgc.sgc_long_read"));
     }
 
@@ -163,7 +163,7 @@ class JdbcLongReadsTest {
         when(this.statement.update()).thenReturn(3);
         assertThat(this.reads.deleteEndedBefore(NOW, 100)).isEqualTo(3);
         verify(this.jdbc).sql(contains("WHERE result_dropped AND ended_at < :cutoff LIMIT :limit"));
-        verify(this.statement).param(eq("limit"), eq(100));
+        verify(this.statement).param("limit", 100);
         verify(this.jdbc, never()).sql(startsWith("INSERT"));
     }
 }

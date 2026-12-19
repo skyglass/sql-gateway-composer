@@ -22,7 +22,7 @@ its test level (`doc/design/testing_strategy.md`). The OS-1 story ends with dead
 
 ## Delivery sequence
 
-**Next issues:** `run-long-reads-asynchronously-and-fetch-their-results-later`, `prove-that-logical-decoding-reveals-every-change-of-a-postgresql-table`, `create-an-exclusive-replicable-virtual-schema`, `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated`, `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
+**Next issues:** `prove-that-logical-decoding-reveals-every-change-of-a-postgresql-table`, `create-an-exclusive-replicable-virtual-schema`, `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated`, `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
 
 The line above names the next issues in order, in three phases, all three in OS-1, which ends with working demos
 (maintainer, 2026-12-09: "we should still have a working demo in OS-1"; "first you need a working
@@ -175,5 +175,9 @@ GH-98 `write-synchronously-and-asynchronously-with-three-clients` (Java, Python 
 the write mode per transaction by the marker; WebSocket sessions are decided as on PostgreSQL's protocol, with
 `warnings` and `getWarnings()`; the user guide's examples, migration, and producer resend run as scenarios; a new
 write log no longer waits on the keys of an earlier one).
+GH-100 `run-long-reads-asynchronously-and-fetch-their-results-later` (`sgc.submit_query` answers a query ID at once;
+the read runs on a second session of the client's own login into a result table that any instance follows, pages, and
+cancels, also through `sgc-jdbc`; results stay until `result-ttl`; relayed passwords, short-lived tokens, and role
+changes are refused with a mitigation; a stopped instance's read fails after its lease).
 
 Planned, in order: [`doc/backlog/`](doc/backlog/) `001` to `025` with their dotted issues for OS-1, then `026` to `030`; `031` to `044` later (`018.5`, time-series schemas, is OS-1).

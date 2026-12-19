@@ -7,6 +7,9 @@ import org.jmolecules.ddd.annotation.ValueObject;
 
 /** One of the gateway's own statements, recognized by its grammar and never sent to the database (ADR-66). */
 public sealed interface GatewayStatement {
+    /** The name of a long read's query ID, which every statement about one read needs. */
+    String QUERY_ID = "queryId";
+
     /**
      * A removed declaration statement, {@code CREATE GATEWAY SCHEMA} or {@code DROP GATEWAY SCHEMA}: a schema needs no
      * declaration, so it is recognized only to be refused (ADR-173).
@@ -65,7 +68,7 @@ public sealed interface GatewayStatement {
     record ShowQueryStatus(String queryId) implements GatewayStatement {
         /** Validates the statement. */
         public ShowQueryStatus {
-            Objects.requireNonNull(queryId, "queryId");
+            Objects.requireNonNull(queryId, QUERY_ID);
         }
     }
 
@@ -80,7 +83,7 @@ public sealed interface GatewayStatement {
     record FetchQueryResult(String queryId, long offset, OptionalLong limit) implements GatewayStatement {
         /** Validates the statement. */
         public FetchQueryResult {
-            Objects.requireNonNull(queryId, "queryId");
+            Objects.requireNonNull(queryId, QUERY_ID);
             Objects.requireNonNull(limit, "limit");
         }
     }
@@ -94,7 +97,7 @@ public sealed interface GatewayStatement {
     record CancelQuery(String queryId) implements GatewayStatement {
         /** Validates the statement. */
         public CancelQuery {
-            Objects.requireNonNull(queryId, "queryId");
+            Objects.requireNonNull(queryId, QUERY_ID);
         }
     }
 }

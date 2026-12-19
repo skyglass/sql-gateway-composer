@@ -46,7 +46,8 @@ class ProviderLongReadDatabasesTest {
         when(this.references.find("rewind-bank")).thenReturn(Optional.of(BANK));
         when(this.providers.provider("postgresql")).thenReturn(Optional.of(this.provider));
         when(this.provider.resultTables()).thenReturn(Optional.of(this.tables));
-        when(this.endpoints.endpoint(BANK)).thenReturn(mock(ProviderEndpoint.class));
+        final ProviderEndpoint endpoint = mock(ProviderEndpoint.class);
+        when(this.endpoints.endpoint(BANK)).thenReturn(endpoint);
         when(this.provider.open(any(), any())).thenReturn(this.session);
         when(this.tables.drop("sgc_results", "q_1")).thenReturn("DROP TABLE q_1");
     }

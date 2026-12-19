@@ -20,7 +20,7 @@ public interface LongReadMetrics {
     void ended(LongReadState state, Duration runTime);
 
     /** @param bytes the size of a result the database measured */
-    void resultSize(long bytes);
+    void resultSize(double bytes);
 
     /** Counts a result that expired. */
     void expired();

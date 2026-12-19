@@ -1,4 +1,4 @@
-# Run Long Reads Asynchronously and Fetch Their Results Later
+# GH-100 Run Long Reads Asynchronously and Fetch Their Results Later
 
 **Milestone:** OS-1
 
@@ -115,9 +115,9 @@ gateway instance; `statement-worker` cannot fetch Ben's result.
       two token examples stay `@pending` until the database's OpenID validator runs in the scoped check).
 - [x] Run the product discovery review before committing a visible change (PASS: Ben submits the year-end report,
       closes his tool, and fetches it through another instance; signal: `sgc.gateway.long-read.ended` by state).
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence
       (scoped check: only `LeaderElectionIT` failed, under load, and passed alone; the recheck is green with 90.3%
-      coverage of 29 changed classes and no Grype finding; the evidence is recorded; Sonar is still open).
+      coverage of 29 changed classes and no Grype finding; the evidence is recorded; Sonar: no open issue in this pull request's code after one round of 17 fixes).
 
 ## Acceptance Evidence
 

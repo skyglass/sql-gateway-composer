@@ -55,6 +55,7 @@ public class LongReadRunnerUseCase {
             "ended_at", "row_count", "sqlstate", "message");
     private static final Pattern EXPIRY = Pattern.compile("\"exp\"\\s*+:\\s*+(\\d++)");
     private static final String FEATURE_NOT_SUPPORTED = "0A000";
+    private static final String ONE_ROW = "SELECT 1";
 
     private final LongReads reads;
     private final LongReadDatabases databases;
@@ -153,7 +154,7 @@ public class LongReadRunnerUseCase {
                 read.state() == LongReadState.COMPLETED || read.state() == LongReadState.EXPIRED
                         ? Long.toString(progress.rowCount()) : null,
                 progress.failure() == null ? null : progress.failure().sqlState(),
-                progress.failure() == null ? null : progress.failure().message())), "SELECT 1");
+                progress.failure() == null ? null : progress.failure().message())), ONE_ROW);
     }
 
     /**
@@ -214,7 +215,7 @@ public class LongReadRunnerUseCase {
             Optional.ofNullable(this.running.get(cancelled.queryId())).ifPresent(ProviderSession::cancel);
         }
         return new GatewayAnswer.Rows(List.of("cancel_query"),
-                List.of(List.of(read.state().name().toLowerCase(Locale.ROOT))), "SELECT 1");
+                List.of(List.of(read.state().name().toLowerCase(Locale.ROOT))), ONE_ROW);
     }
 
     /** Renews the leases of the reads this instance runs, and stops those that ended meanwhile. */
@@ -273,8 +274,9 @@ public class LongReadRunnerUseCase {
             session.execute(tables.timeout(this.settings.statementTimeout()));
             final long rows = count(session.execute(tables.create(this.settings.resultsSchema(), table(read), sql)));
             final List<String> columns = values(session, tables.columns(this.settings.resultsSchema(), table(read)));
-            final long size = Long.parseLong(values(session, tables.size(this.settings.resultsSchema(), table(read))).getFirst());
-            this.metrics.resultSize(size);
+            final String measuredSize = values(session, tables.size(this.settings.resultsSchema(), table(read))).getFirst();
+            final long size = Long.parseLong(measuredSize);
+            this.metrics.resultSize(Double.parseDouble(measuredSize));
             final LongRead measured = read.resultGrew(size, this.settings.maxResultSize(), this.clock.instant());
             if (measured.state() == LongReadState.FAILED) {
                 session.execute(tables.drop(this.settings.resultsSchema(), table(read)));
@@ -285,11 +287,11 @@ public class LongReadRunnerUseCase {
             read = read.completed(rows, this.clock.instant());
             saveEnded(read, columns);
         } catch (final ProviderException failure) {
-            final LongRead failed = "57014".equals(failure.sqlState()) && read.progress().startedAt() != null
+            final String sqlState = failure.sqlState() == null ? "XX000" : failure.sqlState();
+            final LongRead failed = "57014".equals(sqlState) && read.progress().startedAt() != null
                     ? read.timedOut(this.settings.statementTimeout(),
                             read.progress().startedAt().plus(this.settings.statementTimeout()))
-                    : read.failedBy(new Refusal(failure.sqlState() == null ? "XX000" : failure.sqlState(),
-                            failure.getMessage()), this.clock.instant());
+                    : read.failedBy(new Refusal(sqlState, failure.getMessage()), this.clock.instant());
             saveEnded(failed, List.of());
         } catch (final RuntimeException failure) {
             saveEnded(read.failedBy(new Refusal("XX000", ErrorMessage.error("E-SGC-153")
@@ -391,7 +393,7 @@ public class LongReadRunnerUseCase {
 
     private static GatewayAnswer queryId(final LongRead read) {
         return new GatewayAnswer.Rows(List.of("submit_query"), List.of(List.of(read.submission().queryId())),
-                "SELECT 1");
+                ONE_ROW);
     }
 
     private static GatewayAnswer refused(final Refusal refusal) {

@@ -62,7 +62,6 @@ public class LongReadRunnerUseCaseAcceptanceTest {
     private static final String SLEEPING_READ = "SELECT now() AS slept FROM pg_sleep(60)";
 
     private final ApplicationContext application;
-    private final LongReadRunnerUseCase acceptance;
     private final JdbcClient configuration;
     private final LongReadDatabase database = new LongReadDatabase();
     private final List<Connection> connections = new ArrayList<>();
@@ -81,7 +80,6 @@ public class LongReadRunnerUseCaseAcceptanceTest {
     LongReadRunnerUseCaseAcceptanceTest(final ApplicationContext application, final LongReadRunnerUseCase runner,
             final JdbcClient configuration) {
         this.application = application;
-        this.acceptance = runner;
         this.runner = runner;
         this.configuration = configuration;
     }

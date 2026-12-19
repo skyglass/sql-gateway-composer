@@ -149,7 +149,7 @@ class LongReadRunnerUseCaseTest {
         assertThat(this.reads.byId.get(queryId).columns()).containsExactly("id", "amount");
         assertThat(this.reads.byId.get(queryId).read().submission().sql()).isNotEqualTo(READ).hasSize(64);
         verify(this.session).close();
-        verify(this.metrics).resultSize(100);
+        verify(this.metrics).resultSize(100.0);
         verify(this.metrics).ended(LongReadState.COMPLETED, Duration.ZERO);
 
         final GatewayAnswer.Rows status = (GatewayAnswer.Rows) this.runner.status(
