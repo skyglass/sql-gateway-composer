@@ -20,6 +20,14 @@ chooses its transaction's write mode, `SYNCHRONOUS` or `ASYNCHRONOUS`, and may c
 takes the write mode with the schemas' configurations (maintainer, 2026-12-14: the marker lives with the router, and
 the write intake reads the key from what intake passes on).
 
+**Long read** (entity, `dom~long-read~1`): a read a client submitted to run later and fetches by its query ID
+(`run-long-reads-asynchronously-and-fetch-their-results-later`, ADR-144). It is a row of a plain table of the gateway's
+configuration schema, written through its own transaction log (ADR-77), so every instance reports and fetches it; its
+result is an unlogged table of the schema `sgc_results`, owned by the submitting login. It runs on a session of the
+client's own login, kept for it by the instance that holds its lease; its states are `submitted`, `running`,
+`completed`, `failed`, `cancelled`, and `expired`. The `long-read-runner` use case submits, follows, fetches, and
+cancels it; the rules live in the entity (ADR-19).
+
 ## Code Mapping
 
 `DomainModelSynchronizationArchitectureTest` compares this table with the code (ADR-18). `PLANNED` rows have no type yet; the issue that adds a type changes its row to `IMPLEMENTED`.
@@ -72,3 +80,9 @@ the write intake reads the key from what intake passes on).
 | StatementRouteResolver | `net.skycomposer.sgc.gateway.intake.application.service.StatementRouteResolverUseCase` | IMPLEMENTED | resolve |
 | StatementAnalyzer | `net.skycomposer.sgc.database.spi.StatementAnalyzer` | IMPLEMENTED | name, analyze |
 | StatementAnalysis | `net.skycomposer.sgc.database.spi.StatementAnalysis` | IMPLEMENTED | kind, relations |
+| LongRead | `net.skycomposer.sgc.gateway.intake.domain.LongRead` | IMPLEMENTED | query ID, key, login, SQL, state, start, end, row count, lease |
+| LongReadState | `net.skycomposer.sgc.gateway.intake.domain.LongReadState` | IMPLEMENTED | SUBMITTED, RUNNING, COMPLETED, FAILED, CANCELLED, EXPIRED |
+| LongReadAdmission | `net.skycomposer.sgc.gateway.intake.domain.LongReadAdmission` | IMPLEMENTED | the limit per login, a resend by its key, a changed role |
+| LongReadLease | `net.skycomposer.sgc.gateway.intake.domain.LongReadLease` | IMPLEMENTED | the instance that runs a read, until its lease ends |
+| StoredLongRead | `net.skycomposer.sgc.gateway.intake.domain.StoredLongRead` | IMPLEMENTED | a read with its reference, its result's columns, and whether its result was dropped |
+| LongReadRunner | `net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase` | PLANNED | submit, status, result, cancel, expire |

@@ -70,11 +70,24 @@ erDiagram
         string reference
         string refusal
     }
+    LONGREAD {
+        string queryId
+        string key
+        string login
+        string sql
+        string state
+        timestamp startedAt
+        timestamp endedAt
+        long rowCount
+        string leaseHolder
+    }
     PROTOCOLSESSIONS {
         int sessionLimit
         duration drainTimeout
     }
     PROTOCOLSESSIONS ||--o{ CLIENTSESSION : "bounds and drains"
+    CLIENTSESSION ||--o{ LONGREAD : "submits, with its own login"
+    REFERENCEDATABASE ||--o{ LONGREAD : "runs"
     DATABASEPROVIDERCATALOG ||--o{ PROVIDERDISCOVERY : "decides from"
     REFERENCEDATABASE }o--|| DATABASEPROVIDERCATALOG : "names a provider of"
     WIREPROTOCOLSERVER ||--o{ CLIENTSESSION : "serves, with the client's own login"

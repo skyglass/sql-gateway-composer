@@ -10,6 +10,7 @@ import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.gateway.AsynchronousOutcomes;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.port.SessionAccess;
+import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
@@ -31,13 +32,16 @@ final class ProtocolGatewayStatements {
     private final SchemaDeclarerUseCase declarer;
     private final SchemaListerUseCase lister;
     private final AsynchronousOutcomes outcomes;
+    private final LongReadRunnerUseCase longReads;
 
     ProtocolGatewayStatements(final GatewayStatementParser parser, final SchemaDeclarerUseCase declarer,
-            final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes) {
+            final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes,
+            final LongReadRunnerUseCase longReads) {
         this.parser = parser;
         this.declarer = declarer;
         this.lister = lister;
         this.outcomes = outcomes;
+        this.longReads = longReads;
     }
 
     Optional<List<String>> describe(final String statement) {
@@ -49,6 +53,10 @@ final class ProtocolGatewayStatements {
                     case GatewayStatement.ListDeclarations _ -> COLUMNS;
                     case GatewayStatement.ShowOutcome _ -> AsynchronousOutcomes.COLUMNS;
                     case GatewayStatement.Removed _ -> List.<String>of();
+                    case GatewayStatement.SubmitQuery _ -> List.of("submit_query");
+                    case GatewayStatement.ShowQueryStatus _ -> LongReadRunnerUseCase.STATUS_COLUMNS;
+                    case GatewayStatement.FetchQueryResult fetched -> this.longReads.resultColumns(fetched.queryId());
+                    case GatewayStatement.CancelQuery _ -> List.of("cancel_query");
                 });
     }
 
@@ -59,6 +67,10 @@ final class ProtocolGatewayStatements {
             case final GatewayStatement.Removed removed -> refused(this.declarer.run(removed));
             case GatewayStatement.ShowOutcome(final String asked, final Optional<String> waitFor) -> this.outcomes
                     .outcome(session.reference(), asked, waitFor, access);
+            case final GatewayStatement.SubmitQuery submitted -> this.longReads.submit(submitted, session, access);
+            case final GatewayStatement.ShowQueryStatus shown -> this.longReads.status(shown, access);
+            case final GatewayStatement.FetchQueryResult fetched -> this.longReads.result(fetched, access);
+            case final GatewayStatement.CancelQuery cancelled -> this.longReads.cancel(cancelled, access);
         });
     }
 

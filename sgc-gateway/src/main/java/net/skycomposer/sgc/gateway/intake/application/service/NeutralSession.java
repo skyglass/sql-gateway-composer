@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,6 +15,10 @@ import java.util.Locale;
 
 import net.skycomposer.sgc.database.spi.ClientStatement;
 import net.skycomposer.sgc.database.spi.ClientStatements;
+import net.skycomposer.sgc.database.spi.ResultColumn;
+import net.skycomposer.sgc.database.spi.LoginCredentials;
+import net.skycomposer.sgc.database.spi.ClientSessionFacts;
+import net.skycomposer.sgc.database.spi.ClientSessionAccess;
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.MetadataQuery;
 import net.skycomposer.sgc.database.spi.ProviderException;
@@ -54,8 +59,33 @@ public final class NeutralSession implements AutoCloseable {
      *
      * @param statements the decisions, which keep the session's transaction between its statements
      * @param role       the login the session's statements run as
+     * @param own        the gateway's answers to its own statements
+     * @param kept       the login the gateway can open another session with
      */
-    record Decisions(ClientStatements statements, SessionRole role) {
+    record Decisions(ClientStatements statements, SessionRole role, OwnStatements own,
+            Optional<LoginCredentials> kept) {
+        /**
+         * @param statements the decisions
+         * @param role       the login the session's statements run as
+         */
+        Decisions(final ClientStatements statements, final SessionRole role) {
+            this(statements, role, OwnStatements.NONE, Optional.empty());
+        }
+    }
+
+    /** The gateway's answers to its own statements in one session, such as those of long reads (ADR-66, ADR-144). */
+    @FunctionalInterface
+    interface OwnStatements {
+        /** Answers none. */
+        OwnStatements NONE = (statement, sessionSchema, access) -> Optional.empty();
+
+        /**
+         * @param statement     the statement
+         * @param sessionSchema the session's current schema
+         * @param access        the client's own session
+         * @return the answer, or empty when the statement is not the gateway's
+         */
+        Optional<GatewayAnswer> answer(String statement, String sessionSchema, ClientSessionAccess access);
     }
 
     private static final Pattern SETS_AUTHORIZATION = Pattern.compile(
@@ -88,6 +118,8 @@ public final class NeutralSession implements AutoCloseable {
     private final Map<Integer, String> texts = new ConcurrentHashMap<>();
     private final AtomicInteger handles = new AtomicInteger();
     private final ClientStatements decisions;
+    private final OwnStatements own;
+    private final Optional<LoginCredentials> kept;
     private final SessionRole login;
     /** Whether a statement set the session's authorization or role, so its grants are not the login's (ADR-150). */
     private boolean authorizationSet;
@@ -119,6 +151,8 @@ public final class NeutralSession implements AutoCloseable {
         this.session = session;
         this.lease = lease;
         this.decisions = decisions.statements();
+        this.own = decisions.own();
+        this.kept = decisions.kept();
         this.login = decisions.role();
         lease.end().thenAccept(refused -> this.end.complete(new Refusal(refused.sqlState(), refused.message())));
         tokenEnd.thenAccept(message -> this.end.complete(new Refusal(TOKEN_EXPIRED, message)));
@@ -137,6 +171,10 @@ public final class NeutralSession implements AutoCloseable {
      */
     // [impl -> dsn~write-mode-chosen-per-transaction~1]
     public NeutralResult execute(final String sql, final int firstChunk) throws ProviderException {
+        final Optional<NeutralResult> owned = own(sql);
+        if (owned.isPresent()) {
+            return owned.get();
+        }
         final Optional<GatewayAnswer> decided = decide(ClientStatement.unbound(sql, status()));
         if (decided.isEmpty()) {
             return ran(sql, () -> answer(this.session.execute(sql), firstChunk));
@@ -206,6 +244,10 @@ public final class NeutralSession implements AutoCloseable {
         final String sql = this.texts.get(handle);
         if (parameterSets.size() == 1) {
             final List<Object> parameters = parameterSets.getFirst();
+            final Optional<NeutralResult> owned = parameters.isEmpty() ? own(sql) : Optional.empty();
+            if (owned.isPresent()) {
+                return owned.get();
+            }
             final Optional<GatewayAnswer> decided = decide(ClientStatement.unbound(sql, status()));
             if (decided.isEmpty()) {
                 return ran(sql, () -> answer(statement.execute(parameters), firstChunk));
@@ -485,11 +527,68 @@ public final class NeutralSession implements AutoCloseable {
                 yield answered(answer, sql, parameters, () -> new NeutralResult.RowCount(0));
             }
             case GatewayAnswer.Completed _ -> new NeutralResult.RowCount(0);
-            case GatewayAnswer.Rows _ -> throw new ProviderException("0A000", ErrorMessage.error("E-SGC-140")
-                    .message("The gateway's statement {{statement}} has no answer in the WebSocket protocol yet.", sql)
-                    .mitigation("Run the gateway's own statements through PostgreSQL's wire protocol.").toString(),
-                    null);
+            case GatewayAnswer.Rows rows -> rows(rows);
         };
+    }
+
+    /**
+     * Answers one of the gateway's own statements, such as {@code sgc.submit_query}, with the gateway's rows as text
+     * columns (ADR-66, ADR-144).
+     */
+    private Optional<NeutralResult> own(final String sql) throws ProviderException {
+        final Optional<GatewayAnswer> answer;
+        try {
+            answer = this.own.answer(sql, searchPath().schema(), new OwnSessionAccess());
+        } catch (final IllegalStateException unanswered) {
+            throw new ProviderException("0A000", unanswered.getMessage(), unanswered);
+        }
+        if (answer.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(answered(answer.get(), sql, List.of(), () -> new NeutralResult.RowCount(0)));
+    }
+
+    private static NeutralResult.ResultSet rows(final GatewayAnswer.Rows rows) {
+        return new NeutralResult.ResultSet(0, rows.columns().stream()
+                .map(column -> new ResultColumn(column, "VARCHAR", "text", 0, 0, true)).toList(),
+                rows.rows().stream().map(row -> (List<Object>) new ArrayList<Object>(row)).toList(), false);
+    }
+
+    /** The client's own session, as the gateway asks it about one of its statements. */
+    private final class OwnSessionAccess implements ClientSessionAccess {
+        @Override
+        public ClientSessionFacts facts(final Set<String> schemas) {
+            throw new IllegalStateException(ErrorMessage.error("E-SGC-154")
+                    .message("The gateway's statement needs facts of the session that the WebSocket protocol does not "
+                            + "give yet.")
+                    .mitigation("Run it through PostgreSQL's wire protocol.").toString());
+        }
+
+        @Override
+        public boolean roleChanged() {
+            return role().changed();
+        }
+
+        @Override
+        public Optional<LoginCredentials> keptLogin() {
+            return NeutralSession.this.kept;
+        }
+
+        @Override
+        public List<List<String>> rows(final String sql) throws ProviderException {
+            final StatementResult result = NeutralSession.this.session.execute(sql);
+            final List<List<String>> rows = new ArrayList<>();
+            if (result instanceof StatementResult.Rows(final ResultRows fetched)) {
+                try (fetched) {
+                    for (List<List<Object>> chunk = fetched.fetch(1_000); !chunk.isEmpty();
+                            chunk = fetched.fetch(1_000)) {
+                        chunk.forEach(row -> rows.add(row.stream()
+                                .map(value -> value == null ? null : String.valueOf(value)).toList()));
+                    }
+                }
+            }
+            return rows;
+        }
     }
 
     private <T> T ran(final String sql, final Run<T> run) throws ProviderException {

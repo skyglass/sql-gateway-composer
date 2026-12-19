@@ -2,14 +2,16 @@
  * The gateway's own statements (ADR-66), recognized before a statement reaches any database plugin, and the same for
  * every database: they list the declarations and registrations, show the outcome of an asynchronous transaction, and
  * recognize the removed declaration statements only
- * to refuse them, since a schema needs no declaration (ADR-173). Keywords are case-insensitive.
+ * to refuse them, since a schema needs no declaration (ADR-173); they submit, follow, fetch, and cancel long reads with
+ * the functions of the schema sgc (ADR-144). Keywords are case-insensitive.
  */
 grammar GatewayStatements;
 
 options { caseInsensitive = true; }
 
 statement
-    : (createSchema | dropSchema | showSchemas | showOutcome) SEMI? EOF
+    : (createSchema | dropSchema | showSchemas | showOutcome | submitQuery | queryStatus | queryResult | cancelQuery)
+      SEMI? EOF
     ;
 
 createSchema
@@ -28,9 +30,26 @@ showOutcome
     : SHOW GATEWAY OUTCOME asked=STRING (WAIT duration=STRING)?
     ;
 
+submitQuery
+    : SELECT SGC DOT SUBMIT_QUERY LPAREN read=STRING COMMA key=STRING RPAREN
+    ;
+
+queryStatus
+    : SELECT STAR FROM SGC DOT QUERY_STATUS LPAREN queryId=STRING RPAREN
+    ;
+
+queryResult
+    : SELECT STAR FROM SGC DOT QUERY_RESULT LPAREN queryId=STRING RPAREN (LIMIT limit=INTEGER)? (OFFSET offset=INTEGER)?
+    ;
+
+cancelQuery
+    : SELECT SGC DOT CANCEL_QUERY LPAREN queryId=STRING RPAREN
+    ;
+
 name
     : IDENTIFIER
     | QUOTED_IDENTIFIER
+    | SGC
     ;
 
 CREATE  : 'CREATE';
@@ -43,6 +62,21 @@ USING   : 'USING';
 OUTCOME : 'OUTCOME';
 WAIT    : 'WAIT';
 AT      : 'AT';
+SELECT  : 'SELECT';
+FROM    : 'FROM';
+LIMIT   : 'LIMIT';
+OFFSET  : 'OFFSET';
+SGC     : 'SGC';
+SUBMIT_QUERY : 'SUBMIT_QUERY';
+QUERY_STATUS : 'QUERY_STATUS';
+QUERY_RESULT : 'QUERY_RESULT';
+CANCEL_QUERY : 'CANCEL_QUERY';
+DOT     : '.';
+STAR    : '*';
+COMMA   : ',';
+LPAREN  : '(';
+RPAREN  : ')';
+INTEGER : [0-9]+;
 SEMI    : ';';
 
 IDENTIFIER        : [A-Z_] [A-Z_0-9$]*;

@@ -24,6 +24,7 @@ import net.skycomposer.sgc.gateway.Secret;
 import net.skycomposer.sgc.gateway.access.RecordingLog;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.service.ClientSessionOpenerUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
@@ -70,7 +71,8 @@ public final class OwnProtocolInstance implements AutoCloseable {
                 new ProtocolGatewayStatements(application.getBean(GatewayStatementParser.class),
                         application.getBean(SchemaDeclarerUseCase.class),
                         application.getBean(SchemaListerUseCase.class),
-                        application.getBean(AsynchronousOutcomes.class)),
+                        application.getBean(AsynchronousOutcomes.class),
+                        application.getBean(LongReadRunnerUseCase.class)),
                 application.getBean(TokenLogins.class), keeper,
                 ProtocolConnector.plugin("postgresql", ServiceLoader.load(WireProtocolServer.class)), clientTls,
                 referenceTls, 0, new ProtocolConnector.Timeouts(Duration.ofSeconds(10), Duration.ofMinutes(5)),

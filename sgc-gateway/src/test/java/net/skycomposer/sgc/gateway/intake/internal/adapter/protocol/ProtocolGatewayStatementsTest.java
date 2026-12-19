@@ -20,6 +20,7 @@ import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.gateway.AsynchronousOutcomes;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
 import net.skycomposer.sgc.gateway.intake.domain.GatewayStatement;
@@ -39,8 +40,9 @@ class ProtocolGatewayStatementsTest {
     private final SchemaListerUseCase lister = mock(SchemaListerUseCase.class);
     private final ClientSessionAccess access = mock(ClientSessionAccess.class);
     private final AsynchronousOutcomes outcomes = mock(AsynchronousOutcomes.class);
+    private final LongReadRunnerUseCase longReads = mock(LongReadRunnerUseCase.class);
     private final ProtocolGatewayStatements statements = new ProtocolGatewayStatements(this.parser, this.declarer,
-            this.lister, this.outcomes);
+            this.lister, this.outcomes, this.longReads);
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test

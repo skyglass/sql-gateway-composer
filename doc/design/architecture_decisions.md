@@ -526,9 +526,11 @@ Covers:
 #### ADR-144: Long reads run asynchronously, with results kept for the client's role
 `dsn~asynchronous-queries-with-expiring-results~1`
 
-A client submits a read and gets a query ID at once; the gateway runs it on the reference as the client's own role and keeps the result in an unlogged table of the schema `sgc_results`, owned by that role, until it is fetched or `sgc.gateway.async-queries.result-ttl` passes. The query's lifecycle is an event-sourced `AsynchronousQuery` aggregate of the gateway (ADR-77), so every instance can report and fetch it (`run-long-reads-asynchronously-and-fetch-their-results-later`).
+A client submits a read and gets a query ID at once; the gateway runs it on a second session of the client's own login, opened from the client's token or from a password given through `sgc-jdbc` and kept for the read (a relayed password login leaves no password and is refused), and keeps the result in an unlogged table of the schema `sgc_results`, owned by that login, until `sgc.gateway.async-queries.result-ttl` passes or the read is cancelled, also after a complete fetch, so a lost answer can be fetched again; the schema `sgc_results` is owned by the gateway's apply login, which drops expired and left-over results and reads none. The query's lifecycle is rows of a plain table of the gateway's configuration schema, written through its own transaction log, never an aggregate of its client library (ADR-77), so every instance can report and fetch it. A session that changed its role cannot submit a long read (`run-long-reads-asynchronously-and-fetch-their-results-later`, maintainer, 2026-12-18).
 
-Status: proposed
+Status: draft
+
+Needs: impl, utest
 
 Covers:
 - `constr~database-neutral-core~1`

@@ -39,3 +39,4 @@ Needs: req, dom
 | [`req~rewind-bank.serve-many-customers-in-parallel~1`](requirements/serve-many-customers-in-parallel/requirement.md) Serve Many Customers in Parallel | `014.1` |
 | [`req~rewind-bank.feed-card-authorizations-asynchronously~1`](requirements/feed-card-authorizations-asynchronously/requirement.md) Feed Card Authorizations Asynchronously | `014.7` |
 | [`req~rewind-bank.write-the-card-feed-from-three-clients~1`](requirements/write-the-card-feed-from-three-clients/requirement.md) Write the Card Feed from Three Clients | `014.8` |
+| [`req~rewind-bank.fetch-the-year-end-report-later~1`](requirements/fetch-the-year-end-report-later/requirement.md) Fetch the Year-End Report Later | `014.9` |

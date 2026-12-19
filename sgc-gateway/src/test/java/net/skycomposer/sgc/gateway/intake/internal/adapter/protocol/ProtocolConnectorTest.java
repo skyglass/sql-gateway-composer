@@ -57,6 +57,7 @@ import net.skycomposer.sgc.gateway.SecretStore;
 import net.skycomposer.sgc.gateway.access.RecordingLog;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.service.ClientSessionOpenerUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
@@ -152,7 +153,8 @@ class ProtocolConnectorTest {
         this.presented = ProtocolTls.presentedKey(Secret.of(Base64.getMimeEncoder().encodeToString(
                 Files.readAllBytes(AUTHORITY.serverKeystore()))), Secret.of(AUTHORITY.keystorePassword()));
         this.connector = new ProtocolConnector(this.opener, this.forwarder,
-                new ProtocolGatewayStatements(this.parser, this.declarer, this.lister, mock(AsynchronousOutcomes.class)), this.tokenLogins, this.keeper,
+                new ProtocolGatewayStatements(this.parser, this.declarer, this.lister, mock(AsynchronousOutcomes.class),
+                        mock(LongReadRunnerUseCase.class)), this.tokenLogins, this.keeper,
                 new TwoByteProtocol(), tls, tls, 0,
                 new ProtocolConnector.Timeouts(Duration.ofSeconds(3), Duration.ofSeconds(30)),
                 new DatabaseKeyCheck(this.presented, new RecordingLog(this.operatorLog)));
@@ -289,7 +291,7 @@ class ProtocolConnectorTest {
                 0, "env:KEYSTORE", "env:KEYSTORE_PASSWORD", "env:UPSTREAM_TRUST", Duration.ofSeconds(4),
                 Duration.ofMinutes(5), ids -> ids.contains("tx-7")
                         ? List.of(new DeadLetterNotices.Notice("tx-7", "W-SGC-97: tx-7 is a dead letter"))
-                        : List.of(), mock(AsynchronousOutcomes.class));
+                        : List.of(), mock(AsynchronousOutcomes.class), mock(LongReadRunnerUseCase.class));
         assertThat(configured.loginTimeout()).isEqualTo(Duration.ofSeconds(4));
         assertThat(configured.referenceTls().getProtocol()).isEqualTo("TLS");
 

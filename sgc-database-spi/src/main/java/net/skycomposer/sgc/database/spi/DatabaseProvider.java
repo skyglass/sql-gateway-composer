@@ -54,6 +54,11 @@ public interface DatabaseProvider {
         return Optional.empty();
     }
 
+    /** @return the statements that keep the results of long reads, if the plugin has them (ADR-144) */
+    default Optional<ResultTables> resultTables() {
+        return Optional.empty();
+    }
+
     /** @return the applier of buffered schemas' write logs (ADR-149, ADR-210), empty when it buffers nothing */
     default Optional<LogApplier> logApplier() {
         return Optional.empty();

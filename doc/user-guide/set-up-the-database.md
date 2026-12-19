@@ -91,6 +91,23 @@ CREATE SCHEMA ${APPLY_SCHEMA} AUTHORIZATION ${ROLE}
 Configure it as `sgc.gateway.references.<name>.apply-user` and, as a secret reference,
 `sgc.gateway.references.<name>.apply-password`.
 
+The results of long reads ([Run long reads](run-long-reads.md)) live in a schema the apply login owns,
+`sgc_results` by default (`sgc.gateway.async-queries.results-schema`): each result is a table of the client's own
+login, which only that login reads, and the apply login, as the schema's owner, drops it when it expires without
+reading it:
+
+<!-- fresh-database-setup:long-read-results -->
+```sql
+CREATE SCHEMA ${RESULTS_SCHEMA} AUTHORIZATION ${ROLE}
+```
+
+A client that submits long reads may create its results there:
+
+<!-- fresh-database-setup:client-long-reads -->
+```sql
+GRANT USAGE, CREATE ON SCHEMA ${RESULTS_SCHEMA} TO ${ROLE}
+```
+
 ## Each client's login
 
 A client that logs in with a database password:

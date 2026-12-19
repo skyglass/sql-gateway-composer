@@ -37,6 +37,8 @@ public final class TestProtocolConnector {
     /** The apply login of reference {@code rewind-bank} in this JVM, which the DBA creates and grants schemas to. */
     public static final String APPLY_USER = "sgc_apply_" + UUID.randomUUID().toString().replace("-", "")
             .substring(0, 12);
+    /** The JVM's schema of the results of long reads, which its apply login owns. */
+    public static final String RESULTS_SCHEMA = APPLY_USER + "_results";
     /** The apply login's password in this JVM. */
     public static final String APPLY_PASSWORD = UUID.randomUUID().toString();
 
@@ -108,6 +110,7 @@ public final class TestProtocolConnector {
         CatalogLogin.applyLoginCreated();
         registry.add("sgc.gateway.references.rewind-bank.apply-user", () -> APPLY_USER);
         registry.add("sgc.gateway.buffer.apply.schema", () -> APPLY_USER);
+        registry.add("sgc.gateway.async-queries.results-schema", () -> RESULTS_SCHEMA);
         registry.add("sgc.gateway.buffer.max-backlog", () -> "300");
         registry.add("sgc.gateway.instance-group.instance-id", () -> "acceptance");
         registry.add("sgc.gateway.instance-group.directory", () -> ownerOnlyDirectory("instance-group").toString());
@@ -141,6 +144,8 @@ public final class TestProtocolConnector {
                         APPLY_PASSWORD));
                 SharedTestDatabase.applySetup("apply-schema", java.util.Map.of("ROLE", APPLY_USER, "APPLY_SCHEMA",
                         APPLY_USER));
+                SharedTestDatabase.applySetup("long-read-results", java.util.Map.of("ROLE", APPLY_USER,
+                        "RESULTS_SCHEMA", RESULTS_SCHEMA));
             } catch (final java.sql.SQLException exception) {
                 throw new IllegalStateException(exception);
             }

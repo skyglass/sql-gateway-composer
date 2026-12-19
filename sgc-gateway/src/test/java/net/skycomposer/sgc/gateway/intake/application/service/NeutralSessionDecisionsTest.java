@@ -24,6 +24,7 @@ import net.skycomposer.sgc.database.spi.ClientStatements;
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.ProviderSession;
+import net.skycomposer.sgc.database.spi.ResultColumn;
 import net.skycomposer.sgc.database.spi.SessionLease;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
@@ -179,12 +180,13 @@ class NeutralSessionDecisionsTest {
     }
 
     @Test
-    void answersACompletedCommandWithNoRowsAndRefusesRowsOfTheGateway() throws ProviderException {
+    void answersACompletedCommandWithNoRowsAndRowsOfTheGatewayAsText() throws ProviderException {
         this.decisions.answers(new GatewayAnswer.Completed("SET"),
-                new GatewayAnswer.Rows(List.of("state"), List.of(), "SHOW"));
+                new GatewayAnswer.Rows(List.of("state"), List.of(List.of("applied")), "SHOW"));
         assertThat(this.session.execute("SET x = 1", 10)).isEqualTo(new NeutralResult.RowCount(0));
-        assertThatThrownBy(() -> this.session.execute("SHOW GATEWAY OUTCOME 'k'", 10))
-                .isInstanceOf(ProviderException.class).hasMessageContaining("E-SGC-140");
+        assertThat(this.session.execute("SHOW GATEWAY OUTCOME 'k'", 10)).isEqualTo(new NeutralResult.ResultSet(0,
+                List.of(new ResultColumn("state", "VARCHAR", "text", 0, 0, true)), List.of(List.of("applied")),
+                false));
     }
 
     @Test

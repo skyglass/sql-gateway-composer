@@ -13,3 +13,4 @@ rule (ADR-41), run by `DomainClassCucumberTest`.
 | [Database Provider Catalog](database_provider_catalog.md) | `dom~database-provider-catalog~1` | [database_provider_catalog.feature](database_provider_catalog.feature) |
 | [Neutral Protocol Admission](neutral_protocol_admission.md) | `dom~neutral-protocol-admission~1` | [neutral_protocol_admission.feature](neutral_protocol_admission.feature) |
 | [Own Asynchronous Writes](own_asynchronous_writes.md) | `dom~own-asynchronous-writes~1` | [own_asynchronous_writes.feature](own_asynchronous_writes.feature) |
+| [Long Read](long_read.md) | `dom~long-read~1` | [long_read.feature](long_read.feature) |

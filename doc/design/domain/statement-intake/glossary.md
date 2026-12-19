@@ -7,6 +7,8 @@ The ubiquitous language of the statement intake bounded context (naming: ADR-23)
 | Session | One client connection through the gateway, opened with the client's own login and forwarded to the reference database. |
 | Reference database | The database that decides every transaction; the others are its subscribers. |
 | Pass-through | Forwarding a statement unchanged to the reference database and its answer unchanged to the client. |
+| Long read | A read a client submits with `sgc.submit_query` and fetches later by its query ID; it runs on a session of the client's own login, kept for it, while the client's connection may close. |
+| Query ID | The identifier the gateway answers a long read's submission with; only the submitting login may follow or fetch it. |
 | Own asynchronous writes | A session's asynchronous transactions whose apply it has not seen yet; a read or a synchronous statement on their schemas waits for them, so the session reads its own writes. |
 | Wire protocol | The network protocol of a database, served by the gateway through the database plugin. |
 | Neutral protocol | The gateway's own protocol: JSON messages over a WebSocket, the same for every database provider (ADR-152). |
