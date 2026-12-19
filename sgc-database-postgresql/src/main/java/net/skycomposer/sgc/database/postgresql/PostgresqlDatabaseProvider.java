@@ -17,6 +17,7 @@ import net.skycomposer.sgc.database.spi.ProviderCapability;
 import net.skycomposer.sgc.database.spi.ProviderEndpoint;
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.ProviderSession;
+import net.skycomposer.sgc.database.spi.ResultTables;
 import net.skycomposer.sgc.database.spi.ReferenceEndpoint;
 import net.skycomposer.sgc.database.spi.SqlDialect;
 import net.skycomposer.sgc.database.spi.StatementAnalyzer;
@@ -109,6 +110,11 @@ public final class PostgresqlDatabaseProvider implements DatabaseProvider {
     @Override
     public Optional<StructureCatalog> structureCatalog() {
         return Optional.of(new PostgresqlStructureCatalog());
+    }
+
+    @Override
+    public Optional<ResultTables> resultTables() {
+        return Optional.of(new PostgresqlResultTables());
     }
 
     @Override

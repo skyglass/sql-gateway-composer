@@ -24,6 +24,8 @@ import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.ProtocolSession;
 import net.skycomposer.sgc.database.spi.ProtocolStreams;
 import net.skycomposer.sgc.database.spi.SessionLease;
+import net.skycomposer.sgc.database.spi.LoginCredentials;
+import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
 import net.skycomposer.sgc.errors.ErrorMessage;
@@ -86,6 +88,7 @@ final class PostgresqlSessionRelay {
     private final ConcurrentLinkedDeque<Expected> expected = new ConcurrentLinkedDeque<>();
     private final AtomicReference<SessionSearchPath> searchPath = new AtomicReference<>();
     private final AtomicReference<SessionRole> role = new AtomicReference<>();
+    private final Optional<LoginCredentials> kept;
     /** Whether a statement changed the role inside a transaction, which its end may undo. */
     private boolean roleChangedInTransaction;
     private volatile boolean closed;
@@ -142,8 +145,10 @@ final class PostgresqlSessionRelay {
     }
 
     PostgresqlSessionRelay(final ProtocolStreams client, final ProtocolStreams database, final ProtocolSession session,
-            final String reference, final List<String> facts, final SessionLease lease) {
+            final String reference, final List<String> facts, final SessionLease lease,
+            final Optional<LoginCredentials> kept) {
         this.lease = lease;
+        this.kept = kept;
         this.client = new ProtocolStreams(client.input(),
                 new CoalescingOutput(client.output(), () -> CoalescingOutput.waiting(database.input())));
         this.toDatabase = new CoalescingOutput(database.output(), () -> CoalescingOutput.waiting(client.input()));
@@ -648,6 +653,25 @@ final class PostgresqlSessionRelay {
             }
             return new ClientSessionFacts(query.rows.getFirst().get(0), false, query.rows.stream()
                     .map(row -> row.get(1)).filter(Objects::nonNull).collect(Collectors.toSet()));
+        }
+
+        @Override
+        public boolean roleChanged() {
+            return PostgresqlSessionRelay.this.role.get().changed();
+        }
+
+        @Override
+        public Optional<LoginCredentials> keptLogin() {
+            return PostgresqlSessionRelay.this.kept;
+        }
+
+        @Override
+        public List<List<String>> rows(final String sql) throws ProviderException {
+            final InternalQuery query = ask(sql);
+            if (query.error != null) {
+                throw new ProviderException(query.error.errorField('C'), query.error.errorField('M'), null);
+            }
+            return List.copyOf(query.rows);
         }
 
         private InternalQuery ask(final String sql) {

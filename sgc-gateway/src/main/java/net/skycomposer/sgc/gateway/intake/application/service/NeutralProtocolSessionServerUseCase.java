@@ -12,6 +12,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import net.skycomposer.sgc.database.spi.ClientStatements;
+import net.skycomposer.sgc.database.spi.GatewayAnswer;
+import net.skycomposer.sgc.database.spi.ClientSessionAccess;
 import net.skycomposer.sgc.database.spi.DatabasePassword;
 import net.skycomposer.sgc.database.spi.DatabaseProvider;
 import net.skycomposer.sgc.database.spi.GuardedProviderSession;
@@ -56,6 +58,21 @@ public class NeutralProtocolSessionServerUseCase {
     private final TokenLogins tokenLogins;
     private final System.Logger log;
     private Function<String, ClientStatements> statements = reference -> NeutralSession.PASSES;
+    private GatewayStatements own = (statement, sessionSchema, reference, access) -> Optional.empty();
+
+    /** The gateway's answers to its own statements, as for PostgreSQL's wire protocol (ADR-66). */
+    @FunctionalInterface
+    public interface GatewayStatements {
+        /**
+         * @param statement     the statement
+         * @param sessionSchema the session's current schema
+         * @param reference     the session's reference
+         * @param access        the client's own session
+         * @return the answer, or empty when the statement is not the gateway's
+         */
+        Optional<GatewayAnswer> answer(String statement, String sessionSchema, String reference,
+                ClientSessionAccess access);
+    }
 
     @Autowired
     @SuppressWarnings("java:S107") // one collaborator or setting each, as Spring injects them
@@ -96,6 +113,16 @@ public class NeutralProtocolSessionServerUseCase {
      */
     public void decideStatements(final Function<String, ClientStatements> statements) {
         this.statements = statements;
+    }
+
+    /**
+     * Lets the gateway answer its own statements in every session, as on PostgreSQL's wire protocol, such as those of
+     * long reads (ADR-144).
+     *
+     * @param own the gateway's answers
+     */
+    public void answerGatewayStatements(final GatewayStatements own) {
+        this.own = own;
     }
 
     /**
@@ -179,7 +206,10 @@ public class NeutralProtocolSessionServerUseCase {
             return new LoginOutcome.LoggedIn(new NeutralSession(new GuardedProviderSession(provider.name(), opened),
                     lease, granted.sessionEnd(), new NeutralSession.Decisions(
                             this.statements.apply(reference.get().name()),
-                            SessionRole.of(login.credentials().role()))), provider.name());
+                            SessionRole.of(login.credentials().role()),
+                            (statement, schema, access) -> this.own.answer(statement, schema, reference.get().name(),
+                                    access),
+                            Optional.of(granted.credentials()))), provider.name());
         } catch (final ProviderException exception) {
             granted.refusedByDatabase().run();
             return new LoginOutcome.Refused(refusal(granted.credentials(), exception));

@@ -158,7 +158,7 @@ public final class PostgresqlWireProtocolServer implements WireProtocolServer {
             final CompletableFuture<Void> drained = lease.end().thenAcceptAsync(
                     refused -> end(client, database, refused.sqlState(), refused.message()), session.threads());
             try {
-                new PostgresqlSessionRelay(client, side, session, reference.name(), facts, lease).run();
+                new PostgresqlSessionRelay(client, side, session, reference.name(), facts, lease, login.kept()).run();
             } finally {
                 login.sessionEnd().cancel(false);
                 drained.cancel(false);

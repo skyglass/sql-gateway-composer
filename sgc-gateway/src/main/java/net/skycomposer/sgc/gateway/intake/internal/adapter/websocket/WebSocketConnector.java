@@ -89,7 +89,10 @@ class WebSocketConnector implements JettyServerCustomizer, SmartLifecycle {
      */
     @Autowired
     void decideStatements(final Optional<ProtocolSession> protocol) {
-        protocol.ifPresent(decisions -> this.server.decideStatements(decisions::statements));
+        protocol.ifPresent(decisions -> {
+            this.server.decideStatements(decisions::statements);
+            this.server.answerGatewayStatements(decisions::gatewayStatement);
+        });
     }
 
     /**

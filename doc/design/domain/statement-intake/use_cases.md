@@ -17,6 +17,7 @@ The use cases of the statement intake bounded context ([model](model.md)), with 
 | [Statement Intake](model.md) (`intake`) | `intake` | `database-provider-finder` | Administrator, Service instance |
 | [Statement Intake](model.md) (`intake`) | `intake` | `schema-declarer` | DBA |
 | [Statement Intake](model.md) (`intake`) | `intake` | `schema-lister` | DBA, Client application |
+| [Statement Intake](model.md) (`intake`) | `intake` | `long-read-runner` | Client application, Analyst |
 
 ## Use Case Items
 
@@ -184,5 +185,18 @@ Covers:
 - `bp~build-and-run-an-event-sourced-application~1`
 - `act~dba~1`
 - `act~client-application~1`
+
+Needs: scn
+
+### long-read-runner
+
+`uc~statement-intake.long-read-runner~1`
+
+Status: proposed
+
+Covers:
+- `bp~build-and-run-an-event-sourced-application~1`
+- `act~client-application~1`
+- `act~analyst~1`
 
 Needs: scn

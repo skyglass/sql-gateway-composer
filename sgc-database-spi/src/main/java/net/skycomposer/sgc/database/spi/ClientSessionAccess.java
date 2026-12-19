@@ -1,5 +1,7 @@
 package net.skycomposer.sgc.database.spi;
 
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -14,4 +16,28 @@ public interface ClientSessionAccess {
      * @throws IllegalStateException if the database cannot answer
      */
     ClientSessionFacts facts(Set<String> schemas);
+
+    /** @return whether the session ran {@code SET ROLE} or {@code SET SESSION AUTHORIZATION} since its login */
+    default boolean roleChanged() {
+        return false;
+    }
+
+    /**
+     * @return the client's login, when the gateway holds what opens another session of it: a token, or a password the
+     *         client gave the gateway; empty for a password login the plugin only relayed
+     */
+    default Optional<LoginCredentials> keptLogin() {
+        return Optional.empty();
+    }
+
+    /**
+     * Runs a read of the gateway's on the client's own session, whose grants decide it.
+     *
+     * @param sql the read
+     * @return its rows, each value as text, {@code null} for {@code NULL}
+     * @throws ProviderException with the database's SQLSTATE when the database refuses it
+     */
+    default List<List<String>> rows(final String sql) throws ProviderException {
+        throw new ProviderException("0A000", "The session cannot run the gateway's reads.", null);
+    }
 }

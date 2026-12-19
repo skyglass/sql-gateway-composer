@@ -12,7 +12,8 @@ The user guide grows with each issue and gets a ten-minute path per persona with
   [Log in with an OpenID token](log-in-with-an-openid-token.md).
 * **Analysts:** connect any PostgreSQL tool to the gateway's host, or a JDBC tool with the gateway's own driver
   ([Connect with the JDBC driver](connect-with-the-jdbc-driver.md)). Read `<aggregate>_event` and `<aggregate>_state`,
-  and use `WHERE valid @> timestamptz '...'` for the state as of a time.
+  and use `WHERE valid @> timestamptz '...'` for the state as of a time. Run a report that reads for minutes without
+  holding a connection open: [Run long reads](run-long-reads.md).
 * **Administrators:** the admin REST API, health, and the audit.
 * **Provider authors:** support another database with a provider of your own:
   [Write a database provider](write-a-database-provider.md).
@@ -212,8 +213,10 @@ driver: [Connect with the JDBC driver](connect-with-the-jdbc-driver.md).
 
 The gateway decides a session's statements as on PostgreSQL's protocol: the `/* sgc: async */` marker,
 `SET sgc.write_mode`, and the write log apply alike, and an answer carries the gateway's warnings, such as
-`W-SGC-96`, in its `warnings`, which `sgc-jdbc` returns from `getWarnings()`. The gateway's own statements, such as
-`SHOW GATEWAY OUTCOME`, run on PostgreSQL's protocol only for now (`0A000`, `E-SGC-140`).
+`W-SGC-96`, in its `warnings`, which `sgc-jdbc` returns from `getWarnings()`. The gateway's own statements answer
+here too, their values as text, such as the long reads of [Run long reads](run-long-reads.md); those that ask the
+session about its schemas, `SHOW GATEWAY SCHEMAS` and `SHOW GATEWAY OUTCOME`, run on PostgreSQL's protocol only for
+now (`0A000`, `E-SGC-154`).
 
 | Setting | Default | What it does |
 |---|---|---|

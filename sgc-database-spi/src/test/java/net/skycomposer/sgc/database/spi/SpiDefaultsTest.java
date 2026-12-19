@@ -31,6 +31,16 @@ class SpiDefaultsTest {
         assertThat(provider.statementAnalyzer()).isEmpty();
         assertThat(provider.sqlDialect()).isEmpty();
         assertThat(provider.structureCatalog()).isEmpty();
+        assertThat(provider.resultTables()).isEmpty();
+    }
+
+    @Test
+    void aSessionWithoutExtrasKeepsNoLoginAndRunsNoReads() {
+        final ClientSessionAccess access = schemas -> new ClientSessionFacts("teller", false, Set.of());
+        assertThat(access.roleChanged()).isFalse();
+        assertThat(access.keptLogin()).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> access.rows("SELECT 1"))
+                .isInstanceOf(ProviderException.class);
     }
 
     @Test

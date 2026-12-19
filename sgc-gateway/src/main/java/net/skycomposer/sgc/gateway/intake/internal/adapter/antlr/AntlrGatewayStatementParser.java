@@ -1,6 +1,7 @@
 package net.skycomposer.sgc.gateway.intake.internal.adapter.antlr;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.regex.Pattern;
 
 import org.antlr.v4.runtime.BaseErrorListener;
@@ -19,13 +20,14 @@ import net.skycomposer.sgc.gateway.intake.internal.adapter.antlr.grammar.Gateway
 
 /**
  * The gateway's own grammar, {@code GatewayStatements.g4}, outside any database plugin (ADR-66): a statement that does
- * not start with {@code CREATE}, {@code DROP}, or {@code SHOW} followed by {@code GATEWAY} is not parsed at all, so
- * the client's own SQL costs one pattern match.
+ * not start with {@code CREATE}, {@code DROP}, or {@code SHOW} followed by {@code GATEWAY}, or with a {@code SELECT} of
+ * a function of the schema {@code sgc}, is not parsed at all, so the client's own SQL costs one pattern match.
  */
 @SecondaryAdapter
 @Component
 class AntlrGatewayStatementParser implements GatewayStatementParser {
-    private static final Pattern GATEWAY_STATEMENT = Pattern.compile("(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b",
+    private static final Pattern GATEWAY_STATEMENT = Pattern.compile(
+            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
             Pattern.CASE_INSENSITIVE);
 
     @Override
@@ -85,7 +87,27 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
             return Optional.of(new GatewayStatement.ShowOutcome(text(parsed.showOutcome().asked.getText()),
                     Optional.ofNullable(parsed.showOutcome().duration).map(duration -> text(duration.getText()))));
         }
-        return Optional.of(new GatewayStatement.ListDeclarations());
+        return Optional.of(longRead(parsed).orElseGet(GatewayStatement.ListDeclarations::new));
+    }
+
+    private static Optional<GatewayStatement> longRead(final GatewayStatementsParser.StatementContext parsed) {
+        if (parsed.submitQuery() != null) {
+            return Optional.of(new GatewayStatement.SubmitQuery(text(parsed.submitQuery().read.getText()),
+                    text(parsed.submitQuery().key.getText())));
+        }
+        if (parsed.queryStatus() != null) {
+            return Optional.of(new GatewayStatement.ShowQueryStatus(text(parsed.queryStatus().queryId.getText())));
+        }
+        if (parsed.queryResult() != null) {
+            final GatewayStatementsParser.QueryResultContext result = parsed.queryResult();
+            return Optional.of(new GatewayStatement.FetchQueryResult(text(result.queryId.getText()),
+                    result.offset == null ? 0 : Long.parseLong(result.offset.getText()),
+                    result.limit == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(result.limit.getText()))));
+        }
+        if (parsed.cancelQuery() != null) {
+            return Optional.of(new GatewayStatement.CancelQuery(text(parsed.cancelQuery().queryId.getText())));
+        }
+        return Optional.empty();
     }
 
     /** @return a string literal's text, without its quotes, with each doubled quote single */

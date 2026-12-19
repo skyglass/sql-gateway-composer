@@ -7,8 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 import net.skycomposer.sgc.database.spi.ForwardedLogin;
+import net.skycomposer.sgc.database.spi.LoginCredentials;
 import net.skycomposer.sgc.database.spi.LoginForwarder;
 import net.skycomposer.sgc.database.spi.LoginKind;
 import net.skycomposer.sgc.database.spi.PasswordAdmission;
@@ -125,18 +127,19 @@ final class PostgresqlLoginForwarder implements LoginForwarder {
                 PostgresqlMessage.error(FATAL, sqlState, refusal).write(client.output());
                 yield ForwardedLogin.refused(LoginKind.TOKEN);
             }
-            case TokenAdmission.Admitted admitted -> bearer(client, database, admitted);
+            case TokenAdmission.Admitted admitted -> bearer(client, database, user, admitted);
         };
     }
 
     private static ForwardedLogin bearer(final ProtocolStreams client, final ProtocolStreams database,
-            final TokenAdmission.Admitted admitted) throws IOException {
+            final String user, final TokenAdmission.Admitted admitted) throws IOException {
         initialResponse(admitted.token().value()).write(database.output());
         while (true) {
             final PostgresqlMessage message = PostgresqlMessage.read(database.input());
             switch (message.type()) {
                 case 'Z' -> {
-                    return new ForwardedLogin(true, admitted.sessionEnd(), LoginKind.TOKEN);
+                    return new ForwardedLogin(true, admitted.sessionEnd(), LoginKind.TOKEN,
+                            Optional.of(new LoginCredentials.Token(user, admitted.token())));
                 }
                 case 'E' -> {
                     admitted.sessionEnd().cancel(false);
