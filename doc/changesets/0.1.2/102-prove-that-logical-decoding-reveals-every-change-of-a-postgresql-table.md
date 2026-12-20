@@ -1,4 +1,4 @@
-# Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
+# GH-102 Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
 
 **Milestone:** OS-1
 
@@ -80,7 +80,8 @@ time, while the gateway's own write to the same table is told apart.
 
 ## Acceptance Criteria
 
-* Each question has its answer backed by a test (`ChangeVisibilityProbeIT`, on the shared test database, not `Slow`).
+* Each question has its answer backed by a test (`ChangeVisibilityProbeIT`, on the shared test database, not `Slow`;
+  the lost slot in `SlotRetentionProbeIT`, `Slow`, on a server of its own, because the bound is the server's).
 * The probe tells the gateway's own writes from foreign ones, or records why it cannot.
 * The threat of a login with `REPLICATION` is recorded with its decision.
 * The detection of foreign writers for replicable schemas is decided with the maintainer from the result.
@@ -100,8 +101,20 @@ time, while the gateway's own write to the same table is told apart.
 - [x] Add the three plugin interfaces and the capability to `sgc-database-spi`, and their PostgreSQL implementation.
 - [x] Write the compatibility kit of change capture and run it on PostgreSQL; unit-test the decoder and the readiness.
 - [x] Add ADR-213, the error codes, and the DBA's settings to the user guide.
-- [ ] Run the product discovery review before committing a visible change.
-- [ ] Run the probe and the trace; record the acceptance evidence.
+- [x] Run the product discovery review before committing a visible change.
+- [x] Run the probe and the trace; record the acceptance evidence.
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Status |
+|---|---|---|
+| Each question has its answer backed by a test | `ChangeVisibilityProbeIT`, 6 of 6 on the shared test database (row kinds with commit times, no role, DDL and sequences and large objects missed, the origin, the commit times of rows, event triggers, the right to a slot); `SlotRetentionProbeIT`, 1 of 1 on a server of its own (a lost slot, `55000`); `doc/experiments/change-visibility.md`; DB-13 to DB-17 | Verified |
+| The probe tells the gateway's own writes from foreign ones | `aReplicationOriginMarksTheGatewaysOwnCommitsSoDecodingCanLeaveThemOut`; the kit's `tellsTheGatewaysOwnCommitsFromDirectWrites` in `PostgresqlChangeCaptureIT` | Verified |
+| The threat of a login with `REPLICATION` is recorded with its decision | `thrt~a-capture-login-reads-every-change-past-the-grants~1`, mitigated by ADR-212 in the mitigations table; `SecurityAssessmentArchitectureTest` | Verified |
+| The detection of foreign writers is decided with the maintainer | ADR-212 `dsn~detect-direct-writes-by-the-mark-of-the-gateways-own-commits~1` (maintainer, 2026-12-20: "confirm all"; stop by default, repair when chosen), `draft` with `Needs: impl, utest, itest`; the criteria of 033.2.5, 019, 019.2, and 018 | Verified |
+| The demo slice's documents exist and are traced | `req~rewind-bank.see-a-direct-change-of-an-account~1` with `scn~rewind-bank.sees-a-direct-update-of-an-account-with-its-commit-time~1` (`@pending` until 033.2.5 reports direct writes); the trace | Verified |
+| The three parts are optional parts of `DatabaseProvider` with `CHANGE_CAPTURE`, implemented by PostgreSQL | ADR-213 `dsn~change-capture-through-provider-parts~1`, `draft`; `SpiDefaultsTest`, `NativeTransactionLogReaderTest`, `PostgresqlDatabaseProviderTest`, `PgoutputDecoderTest`, `PostgresqlCaptureReadinessTest`, `PostgresqlChangeCaptureTest`; unit coverage of the 10 changed classes 98.2% | Verified |
+| `ChangeCaptureCompatibilityKit` proves the contract, and `PostgresqlChangeCaptureIT` runs it | `PostgresqlChangeCaptureIT`, 9 of 9 (the kit's 6, an origin held by one session, a published table without a key refuses updates, the DBA's missing rights); the scoped check's `verify` and the recheck: build, coverage, and Grype green | Verified |
 
 ## Trace Targets
 

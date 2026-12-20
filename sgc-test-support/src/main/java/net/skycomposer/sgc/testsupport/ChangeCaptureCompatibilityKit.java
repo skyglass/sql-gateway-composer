@@ -38,6 +38,10 @@ import net.skycomposer.sgc.database.spi.StatementResult;
 public abstract class ChangeCaptureCompatibilityKit {
     private static final int ALL = 1_000;
     private static final String MARK = "sgc_kit_gateway";
+    private static final String INSERT_INTO = "INSERT INTO ";
+    private static final String UPDATE = "UPDATE ";
+    private static final String FIRST_ROW = " (id, balance) VALUES (1, 100)";
+    private static final String BALANCE = "balance";
     private final String schema = "capture_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12)
             .toLowerCase(Locale.ROOT);
     private final Capture capture = new Capture(this.schema, this.schema);
@@ -112,10 +116,10 @@ public abstract class ChangeCaptureCompatibilityKit {
     @Test
     void readsEveryRowChangeInCommitOrderWithItsCommitTime() throws ProviderException {
         final Instant before = Instant.now().minusSeconds(5);
-        update(directWriter(), "INSERT INTO " + table() + " (id, balance) VALUES (1, 100)");
-        update(directWriter(), "UPDATE " + table() + " SET balance = 150 WHERE id = 1");
+        update(directWriter(), INSERT_INTO + table() + FIRST_ROW);
+        update(directWriter(), UPDATE + table() + " SET balance = 150 WHERE id = 1");
         update(directWriter(), "DELETE FROM " + table() + " WHERE id = 1");
-        update(directWriter(), "INSERT INTO " + table() + " (id, balance) VALUES (2, NULL)");
+        update(directWriter(), INSERT_INTO + table() + " (id, balance) VALUES (2, NULL)");
         update(directWriter(), "TRUNCATE TABLE " + table());
 
         final List<CapturedTransaction> read = this.session.read(ALL);
@@ -123,10 +127,10 @@ public abstract class ChangeCaptureCompatibilityKit {
         assertThat(read).extracting(transaction -> transaction.changes().getFirst().kind()).containsExactly(
                 ChangeKind.INSERT, ChangeKind.UPDATE, ChangeKind.DELETE, ChangeKind.INSERT, ChangeKind.TRUNCATE);
         assertThat(read.getFirst().changes().getFirst()).isEqualTo(new CapturedChange(ChangeKind.INSERT, this.schema,
-                "account", List.of(new CapturedValue("id", "1"), new CapturedValue("balance", "100"))));
-        assertThat(read.get(1).changes().getFirst().values()).contains(new CapturedValue("balance", "150"));
+                "account", List.of(new CapturedValue("id", "1"), new CapturedValue(BALANCE, "100"))));
+        assertThat(read.get(1).changes().getFirst().values()).contains(new CapturedValue(BALANCE, "150"));
         assertThat(read.get(2).changes().getFirst().values()).containsExactly(new CapturedValue("id", "1"));
-        assertThat(read.get(3).changes().getFirst().values()).contains(new CapturedValue("balance", null));
+        assertThat(read.get(3).changes().getFirst().values()).contains(new CapturedValue(BALANCE, null));
         assertThat(read).extracting(CapturedTransaction::commitTime).isSorted()
                 .allSatisfy(time -> assertThat(time).isBetween(before, Instant.now().plus(Duration.ofSeconds(5))));
         assertThat(read).extracting(CapturedTransaction::position).doesNotHaveDuplicates();
@@ -138,12 +142,12 @@ public abstract class ChangeCaptureCompatibilityKit {
         final ProviderSession gateway = gatewayWriter();
         marker().mark(gateway, MARK);
         try {
-            update(gateway, "INSERT INTO " + table() + " (id, balance) VALUES (1, 100)");
+            update(gateway, INSERT_INTO + table() + FIRST_ROW);
         } finally {
             marker().unmark(gateway);
         }
-        update(directWriter(), "UPDATE " + table() + " SET balance = 90 WHERE id = 1");
-        update(gateway, "UPDATE " + table() + " SET balance = 80 WHERE id = 1");
+        update(directWriter(), UPDATE + table() + " SET balance = 90 WHERE id = 1");
+        update(gateway, UPDATE + table() + " SET balance = 80 WHERE id = 1");
 
         final List<CapturedTransaction> read = this.session.read(ALL);
 
@@ -153,7 +157,7 @@ public abstract class ChangeCaptureCompatibilityKit {
     // [itest -> dsn~change-capture-through-provider-parts~1]
     @Test
     void deliversATransactionAgainAfterARestartUntilItIsAcknowledged() throws ProviderException {
-        update(directWriter(), "INSERT INTO " + table() + " (id, balance) VALUES (1, 100)");
+        update(directWriter(), INSERT_INTO + table() + FIRST_ROW);
         final CapturedTransaction first = this.session.read(ALL).getFirst();
         this.session.close();
         this.session = reader().open(endpoint(), captureLogin(), this.capture);
@@ -162,7 +166,7 @@ public abstract class ChangeCaptureCompatibilityKit {
         assertThat(this.session.read(ALL)).containsExactly(first);
 
         this.session.acknowledge(first.position());
-        update(directWriter(), "INSERT INTO " + table() + " (id, balance) VALUES (2, 200)");
+        update(directWriter(), INSERT_INTO + table() + " (id, balance) VALUES (2, 200)");
         assertThat(this.session.read(ALL)).singleElement().satisfies(next -> assertThat(next.changes().getFirst()
                 .values()).contains(new CapturedValue("id", "2")));
     }

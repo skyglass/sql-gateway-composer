@@ -176,10 +176,12 @@ class PostgresqlChangeCaptureTest {
                 "sgc_gateway");
         assertThat(run).last().asString().contains("session_setup");
 
-        assertThat(catchThrowableOfType(ProviderException.class, () -> new PostgresqlOwnCommitMarker().mark(
-                session(new ArrayList<>(), Map.of("pg_replication_origin_create", "42501")), "sgc_gateway"))
+        final PostgresqlOwnCommitMarker marker = new PostgresqlOwnCommitMarker();
+        final ProviderSession refusing = session(new ArrayList<>(), Map.of("pg_replication_origin_create", "42501"));
+        assertThat(catchThrowableOfType(ProviderException.class, () -> marker.mark(refusing, "sgc_gateway"))
                 .sqlState()).isEqualTo("42501");
-        assertThatThrownBy(() -> new PostgresqlOwnCommitMarker().mark(session(run, Map.of()), "Gateway'; --"))
+        final ProviderSession plain = session(run, Map.of());
+        assertThatThrownBy(() -> marker.mark(plain, "Gateway'; --"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("lower-case identifier");
     }
 

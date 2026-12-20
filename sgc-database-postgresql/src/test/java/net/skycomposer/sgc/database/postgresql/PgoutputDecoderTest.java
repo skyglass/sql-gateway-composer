@@ -112,7 +112,8 @@ class PgoutputDecoderTest {
     void refusesARowOfAnUndescribedRelationAndWritesPositionsAsPostgresqlDoes() {
         final PgoutputDecoder decoder = new PgoutputDecoder();
         decoder.accept(begin());
-        assertThatThrownBy(() -> decoder.accept(insert())).isInstanceOf(IllegalStateException.class)
+        final byte[] undescribed = insert();
+        assertThatThrownBy(() -> decoder.accept(undescribed)).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("relation 7");
         assertThat(PgoutputDecoder.position(0x16B3748L)).isEqualTo("0/16B3748");
         assertThat(PgoutputDecoder.position(0xAB_0000_0001L)).isEqualTo("AB/1");

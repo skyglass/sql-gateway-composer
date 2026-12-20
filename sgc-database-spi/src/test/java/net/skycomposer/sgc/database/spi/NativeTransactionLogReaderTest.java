@@ -31,7 +31,8 @@ class NativeTransactionLogReaderTest {
                 .hasMessageContaining("schema 'Bank'");
         assertThatThrownBy(() -> new Capture("bank", "drop table; --")).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("name");
-        assertThatThrownBy(() -> new Capture("bank", "x".repeat(64))).isInstanceOf(IllegalArgumentException.class);
+        final String tooLong = "x".repeat(64);
+        assertThatThrownBy(() -> new Capture("bank", tooLong)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Capture(null, "capture")).isInstanceOf(NullPointerException.class);
     }
 
@@ -61,7 +62,8 @@ class NativeTransactionLogReaderTest {
 
         assertThat(transaction.changes()).singleElement().satisfies(change -> assertThat(change.values())
                 .containsExactly(new CapturedValue("id", "1"), new CapturedValue("note", null)));
-        assertThatThrownBy(() -> transaction.changes().getFirst().values().clear())
+        final List<CapturedValue> kept = transaction.changes().getFirst().values();
+        assertThatThrownBy(kept::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> new CapturedValue(null, "1")).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new CapturedChange(null, "bank", "account", List.of()))
