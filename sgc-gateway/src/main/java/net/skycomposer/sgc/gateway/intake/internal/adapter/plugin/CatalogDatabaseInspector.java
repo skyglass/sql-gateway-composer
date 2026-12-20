@@ -78,7 +78,7 @@ class CatalogDatabaseInspector implements DatabaseInspector {
                 return new DatabaseInspection(database, true, true, writers.get().declarerMayDeclare(),
                         writers.get().relations(), writers.get().otherWriters(), captureProblems(database, schema));
             }
-        } catch (final ProviderException exception) {
+        } catch (final ProviderException _) {
             return DatabaseInspection.unanswered(database);
         }
     }
@@ -97,7 +97,7 @@ class CatalogDatabaseInspector implements DatabaseInspector {
         final NativeTransactionLogReader.Capture capture;
         try {
             capture = new NativeTransactionLogReader.Capture(schema, schema);
-        } catch (final IllegalArgumentException exception) {
+        } catch (final IllegalArgumentException _) {
             return List.of();
         }
         if (reference.isEmpty() || login.isEmpty() || readiness.isEmpty()) {

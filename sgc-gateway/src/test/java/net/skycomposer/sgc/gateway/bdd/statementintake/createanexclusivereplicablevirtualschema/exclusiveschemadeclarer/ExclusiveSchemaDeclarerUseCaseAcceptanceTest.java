@@ -46,7 +46,6 @@ public class ExclusiveSchemaDeclarerUseCaseAcceptanceTest {
     private static final String SCHEMA = "bank";
     private static final String OWNER = "bank_owner";
     private static final String DANA = "Dana";
-    private static final String SHOW = "SHOW GATEWAY SCHEMAS";
 
     private final JdbcClient jdbc;
     private final ApplicationContext application;

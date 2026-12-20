@@ -104,6 +104,7 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
     private static final String SEPARATOR = String.valueOf((char) 31);
 
     private static final String SCHEMA = "schema";
+    private static final String SCHEMA_NAME = "schema_name";
     private static final String MODE = "mode";
     private static final String REFERENCE = "reference";
 
@@ -128,7 +129,7 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
     private Map<String, SchemaConfiguration> readAll() {
         return this.jdbc.sql("SELECT schema_name, mode, reference FROM sgc.sgc_gateway_schema "
                 + "WHERE mode <> 'PASS_THROUGH'")
-                .query((row, number) -> new SchemaConfiguration(row.getString("schema_name"),
+                .query((row, number) -> new SchemaConfiguration(row.getString(SCHEMA_NAME),
                         SchemaMode.valueOf(row.getString(MODE)), row.getString(REFERENCE)))
                 .list().stream().collect(Collectors.toMap(SchemaConfiguration::schema, Function.identity()));
     }
@@ -188,15 +189,15 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
         this.jdbc.sql("SELECT schema_name, database, state FROM sgc.sgc_gateway_schema_database "
                 + "ORDER BY schema_name, position")
                 .query(row -> {
-                    databases.computeIfAbsent(row.getString("schema_name"), schema -> new LinkedHashMap<>())
+                    databases.computeIfAbsent(row.getString(SCHEMA_NAME), schema -> new LinkedHashMap<>())
                             .put(row.getString("database"), DatabaseState.valueOf(row.getString("state")));
                 });
         return this.jdbc.sql("SELECT schema_name, mode, reference, declared_by, declared_at FROM sgc.sgc_gateway_schema "
                 + "ORDER BY schema_name")
-                .query((row, number) -> new SchemaDeclaration(new SchemaConfiguration(row.getString("schema_name"),
+                .query((row, number) -> new SchemaDeclaration(new SchemaConfiguration(row.getString(SCHEMA_NAME),
                         SchemaMode.valueOf(row.getString(MODE)), row.getString(REFERENCE)),
                         row.getString("declared_by"), row.getTimestamp("declared_at").toInstant(),
-                        databases.getOrDefault(row.getString("schema_name"), Map.of())))
+                        databases.getOrDefault(row.getString(SCHEMA_NAME), Map.of())))
                 .list();
     }
 

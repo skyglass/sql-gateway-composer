@@ -18,6 +18,7 @@ import net.skycomposer.sgc.gateway.intake.domain.DatabaseInspection;
 import net.skycomposer.sgc.gateway.intake.domain.DatabaseState;
 import net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration;
 import net.skycomposer.sgc.gateway.intake.domain.GatewayStatement;
+import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaMode;
 import net.skycomposer.sgc.gateway.intake.domain.SessionFacts;
@@ -75,8 +76,8 @@ class ExclusiveSchemaDeclarerUseCaseTest {
 
     @Test
     void endsADeclarationOnceAndRefusesTheRest() {
-        assertThat(this.declarer.end(new GatewayStatement.EndExclusive("bank"), this.access)).map(refusal -> refusal
-                .message()).hasValueSatisfying(message -> assertThat(message).startsWith("E-SGC-161:"));
+        assertThat(this.declarer.end(new GatewayStatement.EndExclusive("bank"), this.access)).map(Refusal::message)
+                .hasValueSatisfying(message -> assertThat(message).startsWith("E-SGC-161:"));
         this.declarer.declare(DECLARE, SESSION, this.access);
         this.inTransaction = true;
         assertThat(this.declarer.end(new GatewayStatement.EndExclusive("bank"), this.access)).isPresent();

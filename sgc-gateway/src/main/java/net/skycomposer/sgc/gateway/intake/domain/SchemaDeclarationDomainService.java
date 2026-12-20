@@ -46,10 +46,11 @@ public final class SchemaDeclarationDomainService {
         if (inTransaction) {
             return Optional.of(insideATransaction());
         }
-        if (statement.option().isPresent()) {
+        final Optional<String> option = statement.option();
+        if (option.isPresent()) {
             return Optional.of(new Refusal("0A000", ErrorMessage.error("E-SGC-160")
                     .message("The option {{option}} of an exclusive replicable virtual schema is not available yet.",
-                            statement.option().get())
+                            option.get())
                     .mitigation("Leave the option out: the schema starts empty, with the gateway's own transaction "
                             + "log, on PostgreSQL.")
                     .toString()));

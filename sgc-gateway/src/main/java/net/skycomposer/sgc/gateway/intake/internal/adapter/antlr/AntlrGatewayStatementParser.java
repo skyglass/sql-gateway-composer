@@ -27,13 +27,16 @@ import net.skycomposer.sgc.gateway.intake.internal.adapter.antlr.grammar.Gateway
 @Component
 class AntlrGatewayStatementParser implements GatewayStatementParser {
     private static final Pattern GATEWAY_STATEMENT = Pattern.compile(
-            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|(?:CREATE|DROP)\\s++EXCLUSIVE\\s++REPLICABLE\\b"
-                    + "|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
+            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXCLUSIVE_STATEMENT = Pattern.compile(
+            "(?:CREATE|DROP)\\s++EXCLUSIVE\\s++REPLICABLE\\b", Pattern.CASE_INSENSITIVE);
 
     @Override
     public boolean mayBeGatewayStatement(final String statement) {
-        return GATEWAY_STATEMENT.matcher(statement).region(start(statement), statement.length()).lookingAt();
+        final int start = start(statement);
+        return GATEWAY_STATEMENT.matcher(statement).region(start, statement.length()).lookingAt()
+                || EXCLUSIVE_STATEMENT.matcher(statement).region(start, statement.length()).lookingAt();
     }
 
     /** @return the position of the statement's first word, after its leading spaces and comments */

@@ -34,6 +34,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 public final class SharedTestDatabase {
 
     /** The PostgreSQL image of the supported version (ADR-79). */
+    private static final String DATABASE_PLACEHOLDER = "DATABASE";
     public static final String IMAGE = "postgres:18";
 
     /** The container's name on {@link TestNetwork}, for containers that connect to it. */
@@ -87,7 +88,7 @@ public final class SharedTestDatabase {
      */
     public static void applySetup(final String part, final Map<String, String> values) throws SQLException {
         final Map<String, String> filled = new HashMap<>(values);
-        filled.putIfAbsent("DATABASE", container().getDatabaseName());
+        filled.putIfAbsent(DATABASE_PLACEHOLDER, container().getDatabaseName());
         try (Connection connection = asDba()) {
             FreshDatabaseSetup.guide().apply(connection, part, filled);
         }
@@ -107,7 +108,8 @@ public final class SharedTestDatabase {
             if (names(connection, "SELECT datname FROM pg_database WHERE datname = '" + database + "'").isEmpty()) {
                 DatabaseCollisions.execute(connection, "CREATE DATABASE " + database);
             }
-            FreshDatabaseSetup.guide().apply(connection, "dba-database", Map.of("DBA", DBA, "DATABASE", database));
+            FreshDatabaseSetup.guide().apply(connection, "dba-database",
+                    Map.of("DBA", DBA, DATABASE_PLACEHOLDER, database));
         }
     }
 
@@ -136,7 +138,7 @@ public final class SharedTestDatabase {
     public static void applySetup(final String database, final String part, final Map<String, String> values)
             throws SQLException {
         final Map<String, String> filled = new HashMap<>(values);
-        filled.putIfAbsent("DATABASE", database);
+        filled.putIfAbsent(DATABASE_PLACEHOLDER, database);
         try (Connection connection = asDba(database)) {
             FreshDatabaseSetup.guide().apply(connection, part, filled);
         }
@@ -318,7 +320,7 @@ public final class SharedTestDatabase {
                     container.getPassword())) {
                 if (names(connection, "SELECT rolname FROM pg_roles WHERE rolname = '" + DBA + "'").isEmpty()) {
                     FreshDatabaseSetup.guide().apply(connection, "dba", Map.of("DBA", DBA, "PASSWORD",
-                            container.getPassword(), "DATABASE", container.getDatabaseName()));
+                            container.getPassword(), DATABASE_PLACEHOLDER, container.getDatabaseName()));
                 }
             } catch (final SQLException exception) {
                 throw new IllegalStateException("The shared test database's DBA cannot be created.", exception);

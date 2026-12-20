@@ -62,10 +62,8 @@ public class ExclusiveSchemaDeclarerUseCase {
         if (refused.isPresent()) {
             return new ExclusiveDeclaration.Refused(refused.get());
         }
-        final List<DatabaseInspection> inspections = new ArrayList<>();
-        for (final String database : statement.databases()) {
-            inspections.add(this.inspector.inspect(database, statement.schema(), facts.role()));
-        }
+        final List<DatabaseInspection> inspections = statement.databases().stream()
+                .map(database -> this.inspector.inspect(database, statement.schema(), facts.role())).toList();
         final ExclusiveDeclaration decided = this.rules.declare(statement, inspections);
         if (decided instanceof final ExclusiveDeclaration.Declared declared && !this.configurations.declareExclusive(
                 new SchemaConfiguration(statement.schema(), SchemaMode.EXCLUSIVE_REPLICABLE, session.reference()),

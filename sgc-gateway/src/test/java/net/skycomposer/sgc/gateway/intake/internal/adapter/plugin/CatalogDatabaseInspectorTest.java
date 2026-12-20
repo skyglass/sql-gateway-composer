@@ -56,7 +56,8 @@ class CatalogDatabaseInspectorTest {
         when(this.databases.find(REWIND_BANK)).thenReturn(Optional.of(this.rewindBank));
         when(this.providers.provider("postgresql")).thenReturn(Optional.of(this.provider));
         when(this.provider.captureReadiness()).thenReturn(Optional.of(this.readiness));
-        when(this.endpoints.endpoint(this.rewindBank)).thenReturn(mock(ProviderEndpoint.class));
+        final ProviderEndpoint endpoint = mock(ProviderEndpoint.class);
+        when(this.endpoints.endpoint(this.rewindBank)).thenReturn(endpoint);
     }
 
     @Test
