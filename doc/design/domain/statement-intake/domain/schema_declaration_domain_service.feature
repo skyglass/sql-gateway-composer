@@ -50,3 +50,74 @@ Feature: Schema Declaration Domain Service
     Given the session is inside a transaction
     When the session lists the declarations and registrations
     Then it is refused with SQLSTATE "25001" and error code "E-SGC-30"
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_declares-an-exclusive-schema-when-every-database-is-fit~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario: An Exclusive Schema Is Declared Only When Every Database Is Fit, Each Ready
+    Given the inspection found on "rewind-bank" and "rewind-bank-copy" the empty schema "bank", the declarer a member of its owner role, and no other writer
+    When the session declares "bank" exclusive replicable on "rewind-bank" and "rewind-bank-copy"
+    Then "bank" is declared with mode "EXCLUSIVE_REPLICABLE", "rewind-bank" ready and "rewind-bank-copy" ready
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_refuses-the-first-unfit-database~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario Outline: The First Unfit Database, in the Statement's Order, Refuses the Declaration
+    Given the inspection found on "rewind-bank" the empty schema "bank", the declarer a member of its owner role, and no other writer
+    And the inspection found on "rewind-bank-copy" <finding>
+    When the session declares "bank" exclusive replicable on "rewind-bank" and "rewind-bank-copy"
+    Then it is refused with SQLSTATE "<sqlstate>" and error code "<code>", naming database "rewind-bank-copy"
+    And nothing is declared
+
+    Examples:
+      | finding                                                   | sqlstate | code      |
+      | no answer                                                 | 08001    | E-SGC-162 |
+      | no schema "bank"                                          | 42501    | E-SGC-155 |
+      | the schema "bank", the declarer no member of its owner role | 42501  | E-SGC-155 |
+      | the schema "bank" with 1 table                            | 55000    | E-SGC-157 |
+      | the schema "bank" and the other writer "teller"           | 55000    | E-SGC-158 |
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_refuses-a-declaration-before-inspecting~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario Outline: A Declaration Is Refused Before Any Database Is Inspected
+    Given <situation>
+    When the session declares "bank" exclusive replicable on "rewind-bank"<option>
+    Then it is refused with SQLSTATE "<sqlstate>" and error code "<code>"
+
+    Examples:
+      | situation                                   | option                               | sqlstate | code      |
+      | the session is inside a transaction          |                                      | 25001    | E-SGC-30  |
+      | the session is outside a transaction         | , "elsewhere"                         | 42704    | E-SGC-156 |
+      | the session is outside a transaction         | with the transaction log "ICEBERG"   | 0A000    | E-SGC-160 |
+      | "bank" is declared exclusive replicable      |                                      | 42P06    | E-SGC-159 |
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_warns-of-each-capture-problem~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario: Each Problem of a Database's Change Capture Is a Warning, Not a Refusal
+    Given the inspection found on "rewind-bank" the empty schema "bank", the declarer a member of its owner role, no other writer, and the capture problem "E-PG-16"
+    When the session declares "bank" exclusive replicable on "rewind-bank"
+    Then "bank" is declared with "rewind-bank" ready
+    And the answer carries warning "W-SGC-163", naming database "rewind-bank" and error code "E-PG-16"
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_states-each-database-of-a-declared-schema~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario Outline: A Declared Schema's Database Is Ready, Unreachable, or Deviating
+    Given "bank" is declared exclusive replicable on "rewind-bank"
+    When the inspection of "rewind-bank" finds <finding>
+    Then "rewind-bank" is <state>
+
+    Examples:
+      | finding                                  | state       |
+      | no other writer                          | ready       |
+      | no answer                                | unreachable |
+      | the other writer "teller"                | deviating   |
+
+  @pending
+  @id:scn~domain-schema-declaration-domain-service_refuses-to-end-an-undeclared-schema~1
+  # Covers: dom~schema-declaration-domain-service~1
+  Scenario: Ending a Schema That Is Not Declared Is Refused
+    When the session ends the exclusive declaration of "bank", which is not declared
+    Then it is refused with SQLSTATE "42704" and error code "E-SGC-161"

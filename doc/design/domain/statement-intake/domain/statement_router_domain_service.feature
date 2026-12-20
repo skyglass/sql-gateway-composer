@@ -121,3 +121,18 @@ Feature: Statement Router Domain Service
   Scenario: A Client Session's Statement on Another Reference Is Refused
     When a "READ" naming "archive.account" is routed in a session on reference "bank" and schema "public"
     Then it is refused with error code "E-SGC-28" naming reference "warehouse" and the session's reference "bank"
+
+  @pending
+  @id:scn~domain-statement-router-domain-service_refuses-a-write-to-an-exclusive-schema-until-its-log-is-written~1
+  # Covers: dom~statement-router-domain-service~1
+  Scenario Outline: A Write to an Exclusive Replicable Schema Is Refused Until Its Log Is Written, and a Read Passes
+    Given schema "bank" is exclusive replicable on reference "bank"
+    When <mode> "<kind>" naming "bank.accounts" is routed on session schema "public"
+    Then <outcome>
+
+    Examples:
+      | mode            | kind  | outcome                                                                                                                         |
+      | a               | WRITE | it is refused with error code "E-SGC-20" naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
+      | an asynchronous | WRITE | it is refused with error code "E-SGC-20" naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
+      | a               | DDL   | it is refused with error code "E-SGC-20" naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
+      | a               | READ  | it passes through to reference "bank"                                                                                           |

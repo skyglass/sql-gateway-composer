@@ -983,7 +983,9 @@ virtual schema, maintainer, 2026-12-14): the DBA creates the schema with its rol
 names before it is declared. A schema that does not exist there gets the same refusal as a missing privilege,
 PostgreSQL's SQLSTATE `42501` with one error code and a mitigation that says to ask the DBA, so a client cannot probe
 which schemas exist; an existing schema is validated against the requirements of its kind (for example the grants of
-the gateway's apply login, an empty schema where the kind starts empty) and only then registered,
+the gateway's apply login, an empty schema where the kind starts empty; for an exclusive replicable virtual schema an
+owner role whose only writer is the apply login, of which the declarer is a member without its privileges, DB-18,
+maintainer, 2026-12-20) and only then registered,
 and the client gets a success answer. `DROP` removes only the registration and what the gateway itself created; the
 schema stays for the DBA (maintainer, 2026-12-14: "schema, roles and permissions must be set by dba", after the
 reference project; `remove-pass-through-declarations-and-require-an-existing-schema`). A declaration names the session's own reference and runs outside a transaction
