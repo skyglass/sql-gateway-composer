@@ -2940,7 +2940,7 @@ Needs: impl, utest, itest
 #### ADR-156: The transaction log of replicable schemas lives in object storage, in one of two formats
 `dsn~transaction-log-in-object-storage~1`
 
-Both kinds of replicable schema (ADR-160), a replicable schema of `replicate-a-replicable-schema-to-a-subscriber-database`
+Both kinds of replicable schema (ADR-160), a captured replicable schema of `replicate-a-replicable-schema-to-a-subscriber-database`
 and an exclusive replicable virtual schema (ADR-154) alike, keep their transaction log in object storage behind one `TransactionLog` port in the
 gateway's `replication` module, on the storage port of ADR-155 (maintainer, 2026-12-07). It supersedes ADR-62.
 
@@ -3065,7 +3065,7 @@ Covers:
 A schema is replicated to subscriber databases in one of two kinds, and both keep the gateway's own transaction log as
 the event history that every database follows (maintainer, 2026-12-07):
 
-* **Replicable schema.** `CREATE REPLICABLE SCHEMA <schema> USING POSTGRESQL AT <reference> [, <subscriber> ...]`, and
+* **Captured replicable schema** (the name: maintainer, 2026-12-20). `CREATE REPLICABLE SCHEMA <schema> USING POSTGRESQL AT <reference> [, <subscriber> ...]`, and
   `DROP REPLICABLE SCHEMA`. Clients write the reference as before, through the gateway or directly. The gateway captures
   every committed transaction from the reference's native transaction log through the provider's
   `NativeTransactionLogReader` (for PostgreSQL: logical decoding of the write-ahead log, `pgoutput`, a publication and
@@ -3097,6 +3097,67 @@ Status: proposed
 Covers:
 - `constr~database-neutral-core~1`
 - `constr~event-sourcing-integrity~1`
+
+#### ADR-212: Direct writes are detected from the database's own log, by the mark of the gateway's own commits
+`dsn~detect-direct-writes-by-the-mark-of-the-gateways-own-commits~1`
+
+A direct write is a change the gateway did not make, where the gateway must be the only writer: on a subscriber
+database, and on every database of an exclusive replicable virtual schema. On the reference of a captured replicable schema,
+direct writes are allowed and captured (ADR-160). The provider detects them through its database's own log
+(`doc/experiments/change-visibility.md`); for PostgreSQL (maintainer, 2026-12-20):
+
+* **Row changes:** the gateway's applier marks its own commits with a replication origin. One logical replication slot
+  per watched database, on a publication of the schema's tables only, reads every committed change with its commit
+  time; a change without the gateway's mark is a direct write. PostgreSQL does not report the committing role (DB-13).
+* **Table changes:** logical decoding does not report DDL, so before each apply the gateway compares the schema's
+  catalog with the one it recorded; an event trigger is used only where a superuser installs it (DB-15).
+* **A bounded slot:** the DBA's guide requires `max_slot_wal_keep_size`, so a slot nobody reads cannot fill the disk; a
+  slot lost past that bound is a gap, and the database applies nothing more until it has a new baseline.
+* **Stop by default, repair when chosen (maintainer, 2026-12-20):** on an exclusive replicable virtual schema, a
+  detected direct write or a checksum difference (ADR-80) stops the apply to that database before the next transaction,
+  and only that schema there; a schema that opts in to `repair` repairs the differing rows from the transaction log
+  instead and then continues.
+* **A capture login of its own:** only the capture login holds `REPLICATION`, given by the provider's administrator,
+  and it reads only the schema's publication.
+
+Considered and rejected: comparing the newest commit time of a table's rows with the one recorded after the gateway's
+last apply, which needs no rights but misses `DELETE` and `TRUNCATE` (DB-14); a row trigger on every table, which costs
+every write and is dropped by a table owner; telling writers apart by role, which decoding does not report.
+
+Status: draft
+
+Covers:
+- `req~journal-only-writer~1`
+- `thrt~a-capture-login-reads-every-change-past-the-grants~1`
+
+Needs: impl, utest, itest
+
+#### ADR-213: Change capture is three optional parts of a database provider
+`dsn~change-capture-through-provider-parts~1`
+
+Everything database-specific of change capture is a part of the database's provider, so that another database plugs
+in its own solution for each (maintainer, 2026-12-20): `NativeTransactionLogReader` reads a schema's committed
+transactions from the database's own log, with their position, commit time, mark, and row changes, delivers them again
+until they are acknowledged, reports the capture's health, and gives a fingerprint of the schema's structure;
+`OwnCommitMarker` marks the commits of a gateway session (ADR-212); `CaptureReadiness` names every problem that keeps
+the database from capturing a schema, with its error code and mitigation. A provider offers them with the capability
+`CHANGE_CAPTURE` and proves them with `ChangeCaptureCompatibilityKit`. Both kinds of replicable schema use the same
+parts: a captured replicable schema builds its transaction log from the reference's capture and starts only on a ready
+one; an exclusive replicable virtual schema watches each of its databases for changes without the gateway's mark
+(ADR-160). The PostgreSQL plugin implements them with `pgoutput`, a publication and a slot named after the capture, and
+a replication origin.
+
+Considered and rejected: one port for all three, which a database that can mark commits but not read its log could not
+offer in part; reading the log through the gateway's own protocol code, which would tie the core to PostgreSQL's
+replication protocol (`constr~database-neutral-core~1`).
+
+Status: draft
+
+Covers:
+- `constr~database-neutral-core~1`
+- `req~journal-only-writer~1`
+
+Needs: impl, utest, itest
 
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`

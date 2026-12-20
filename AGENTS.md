@@ -39,7 +39,7 @@ databases, and it composes event-sourced persistence on any relational database 
   replaying them, now or as of any time (`constr~event-sourcing-integrity~1`).
 * **A SQL gateway in front of the database.** It speaks the database's wire protocol and forwards each client's own
   login. It passes SQL through unchanged and replicates schemas to subscriber databases through its own transaction
-  log, with a chained checksum per transaction: a replicable schema is captured from the database's write-ahead log,
+  log, with a chained checksum per transaction: a captured replicable schema is read from the database's write-ahead log,
   and an exclusive replicable virtual schema is written only through the gateway (ADR-80, ADR-160).
 * **Self-hosting.** The gateway keeps its own configuration in a replicable schema on its own transaction log, so it
   is replicated and replayable like a client's (ADR-77).

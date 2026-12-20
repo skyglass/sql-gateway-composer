@@ -48,6 +48,10 @@
 * A gateway instance that lost its Raft storage leaves the instance group before it starts, rejoins as a listener,
   and votes again once it caught up; it had stayed a listener whose log the leader never filled. The tests wait for
   readiness and the apply instead of asking once, with short intervals of their own.
+* The gateway sees every change of a schema in PostgreSQL's own log, also an `UPDATE` a DBA makes directly on the
+  database, and tells its own commits apart by their mark. Capture is a plugin of the database provider, proven by a
+  compatibility kit any database can run; before a capture starts, the gateway names each missing setting, right, or
+  key with `E-PG-13` to `E-PG-17` and what to do (`doc/experiments/change-visibility.md`).
 
 ## Features
 
@@ -71,6 +75,7 @@
 * GH-96: Order Buffered Writes with Producer Sessions and Deadlines
 * GH-98: Write Synchronously and Asynchronously with Three Clients
 * GH-100: Run Long Reads Asynchronously and Fetch Their Results Later
+* GH-102: Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
 
 ## Bug Fixes
 

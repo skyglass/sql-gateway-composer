@@ -61,6 +61,21 @@ Covers:
 
 Needs: dsn
 
+### A Capture Login Reads Every Change Past the Grants
+`thrt~a-capture-login-reads-every-change-past-the-grants~1`
+
+A login with `REPLICATION` reads every committed row change of the tables its publication names, whatever their
+grants allow, and a slot nobody reads keeps the database's write-ahead log until the disk is full
+(`doc/experiments/change-visibility.md`, DB-15). The capture login is the gateway's own, holds no other right, reads only
+the schema's publication, and its slot is bounded by `max_slot_wal_keep_size` (ADR-212).
+
+Status: proposed
+
+Covers:
+- `req~journal-only-writer~1`
+
+Needs: dsn
+
 ## Required Controls
 
 * forward the client's own login; never hold a role that can act as a client
@@ -81,6 +96,7 @@ Needs: dsn
 | `thrt~a-token-issued-for-another-purpose-logs-in~1` | ADR-164 `dsn~database-only-scope-for-token-logins~1` |
 | `thrt~a-token-session-outlives-its-token~1` | ADR-169 `dsn~gateway-ends-token-sessions~1` |
 | `thrt~a-login-refusal-reveals-accounts~1` | ADR-145 `dsn~postgresql-authorizes-keycloak-admits~1` |
+| `thrt~a-capture-login-reads-every-change-past-the-grants~1` | ADR-212 `dsn~detect-direct-writes-by-the-mark-of-the-gateways-own-commits~1` |
 
 ## Residual Risk and Open Threats
 

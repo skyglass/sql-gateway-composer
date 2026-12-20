@@ -40,3 +40,4 @@ Needs: req, dom
 | [`req~rewind-bank.feed-card-authorizations-asynchronously~1`](requirements/feed-card-authorizations-asynchronously/requirement.md) Feed Card Authorizations Asynchronously | `014.7` |
 | [`req~rewind-bank.write-the-card-feed-from-three-clients~1`](requirements/write-the-card-feed-from-three-clients/requirement.md) Write the Card Feed from Three Clients | `014.8` |
 | [`req~rewind-bank.fetch-the-year-end-report-later~1`](requirements/fetch-the-year-end-report-later/requirement.md) Fetch the Year-End Report Later | `014.9` |
+| [`req~rewind-bank.see-a-direct-change-of-an-account~1`](requirements/see-a-direct-change-of-an-account/requirement.md) See a Direct Change of an Account | `013.5` |

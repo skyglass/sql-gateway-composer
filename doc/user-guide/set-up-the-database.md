@@ -255,5 +255,22 @@ The gateway needs no superuser, no `ALTER SYSTEM`, no access to the server's fil
 | Azure Database for PostgreSQL | the administrator (`azure_pg_admin`) | server parameters | `wal_level = logical`, and `ALTER ROLE ... WITH REPLICATION` |
 | Self-hosted | the DBA above | `postgresql.conf` | `wal_level = logical`, and `ALTER ROLE ... WITH REPLICATION` |
 
+### Capture a schema's changes
+
+A captured replicable schema reads its reference's changes from PostgreSQL's write-ahead log, and an exclusive
+replicable virtual schema watches each of its databases for writes made past the gateway. Both need, once per
+database (`doc/experiments/change-visibility.md`):
+
+* logical decoding as in the table above, and `max_slot_wal_keep_size` set, for example to `10GB`, so that a stopped
+  gateway cannot fill the disk; a capture lost past it needs a new baseline;
+* a capture login of the gateway's own with `REPLICATION` and no other right;
+* the schema's publication, which only an administrator may create:
+  `CREATE PUBLICATION <capture> FOR TABLES IN SCHEMA <schema>`;
+* a primary key or a replica identity on every table of the schema: PostgreSQL refuses updates and deletes of a
+  published table without one.
+
+The gateway checks all four before it starts a capture and names each missing one with its error code (`E-PG-13` to
+`E-PG-17`) and what to do.
+
 Token logins need PostgreSQL 18 with an OpenID validator module; a managed service offers them only where it lets you
 load a validator (see [Log in with an OpenID token](log-in-with-an-openid-token.md)).

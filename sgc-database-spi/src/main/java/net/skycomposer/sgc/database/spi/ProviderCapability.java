@@ -15,5 +15,7 @@ public enum ProviderCapability {
     /** Runs several statements, or one prepared statement with several parameter sets, at once. */
     BATCHES,
     /** Serves its database's own wire protocol through the gateway's protocol connector. */
-    NATIVE_WIRE_PROTOCOL
+    NATIVE_WIRE_PROTOCOL,
+    /** Captures a schema's changes from its database's own log and marks the gateway's own commits (ADR-213). */
+    CHANGE_CAPTURE
 }

@@ -9,10 +9,13 @@ import java.util.Set;
 
 import org.postgresql.Driver;
 
+import net.skycomposer.sgc.database.spi.CaptureReadiness;
 import net.skycomposer.sgc.database.spi.DatabaseProvider;
 import net.skycomposer.sgc.database.spi.JdbcProviderSession;
 import net.skycomposer.sgc.database.spi.LogApplier;
 import net.skycomposer.sgc.database.spi.LoginCredentials;
+import net.skycomposer.sgc.database.spi.NativeTransactionLogReader;
+import net.skycomposer.sgc.database.spi.OwnCommitMarker;
 import net.skycomposer.sgc.database.spi.ProviderCapability;
 import net.skycomposer.sgc.database.spi.ProviderEndpoint;
 import net.skycomposer.sgc.database.spi.ProviderException;
@@ -120,5 +123,23 @@ public final class PostgresqlDatabaseProvider implements DatabaseProvider {
     @Override
     public Optional<LogApplier> logApplier() {
         return Optional.of(new PostgresqlLogApplier(PostgresqlDatabaseProvider::connect));
+    }
+
+    // [impl -> dsn~change-capture-through-provider-parts~1]
+    @Override
+    public Optional<NativeTransactionLogReader> nativeTransactionLogReader() {
+        return Optional.of(new PostgresqlNativeTransactionLogReader(PostgresqlDatabaseProvider::connect));
+    }
+
+    // [impl -> dsn~change-capture-through-provider-parts~1]
+    @Override
+    public Optional<OwnCommitMarker> ownCommitMarker() {
+        return Optional.of(new PostgresqlOwnCommitMarker());
+    }
+
+    // [impl -> dsn~change-capture-through-provider-parts~1]
+    @Override
+    public Optional<CaptureReadiness> captureReadiness() {
+        return Optional.of(new PostgresqlCaptureReadiness(PostgresqlDatabaseProvider::connect));
     }
 }

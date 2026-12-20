@@ -4,7 +4,7 @@
 
 ## Goal
 
-Journal every committed transaction of a replicable schema on the reference and apply it to a subscriber database in commit order, exactly once.
+Journal every committed transaction of a captured replicable schema on the reference and apply it to a subscriber database in commit order, exactly once.
 
 ## Design (proposed, to be confirmed with the maintainer)
 
@@ -13,7 +13,7 @@ Journal every committed transaction of a replicable schema on the reference and 
   subscribers are an event-sourced aggregate of the gateway (ADR-77), and every statement is in the audit.
 * `NativeTransactionLogReader` in the SPI, required of every provider whose database may be a reference (ADR-160);
   the PostgreSQL plugin reads committed transactions with logical decoding (`pgoutput`,
-  a publication of the replicable schema's tables, a replication slot) under the DBA-provided replication role.
+  a publication of the captured replicable schema's tables, a replication slot) under the DBA-provided replication role.
 * `replication` appends each transaction as an entry of the schema's transaction log in object storage, in the
   proprietary format (ADR-156), and the PostgreSQL adapter of `sgc-database-postgresql-transaction-logs` applies the entries to each
   `Subscriber` (an event-sourced aggregate) with its applied position in the same transaction (ADR-64); one instance
@@ -51,6 +51,9 @@ Journal every committed transaction of a replicable schema on the reference and 
 * A subscriber whose structure deviates, or whose reconciliation fails, stops only its own schema, is retried until it
   recovers, and the other replicable schemas keep applying.
 * The demo slice works at its test level, and its scenarios are no longer `@pending`.
+* A captured replicable schema builds its transaction log through the provider's `NativeTransactionLogReader` and
+  starts only when the provider's `CaptureReadiness` reports no problem; each problem turns its readiness down with its
+  error code, and a lost capture is reported and needs a new baseline (ADR-212, ADR-213).
 
 ## Tasks
 

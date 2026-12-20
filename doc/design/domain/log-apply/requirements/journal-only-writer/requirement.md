@@ -14,4 +14,4 @@ Status: proposed
 Covers:
 - `feat~log-apply~1`
 
-Needs: scn
+Needs: scn, dsn, thrt
