@@ -42,7 +42,10 @@ class PostgresqlDatabaseProviderTest {
     void offersEveryCapabilityAndItsPlugInParts() {
         assertThat(this.provider.name()).isEqualTo("postgresql");
         assertThat(this.provider.capabilities()).contains(ProviderCapability.TOKEN_LOGIN,
-                ProviderCapability.NATIVE_WIRE_PROTOCOL);
+                ProviderCapability.NATIVE_WIRE_PROTOCOL, ProviderCapability.CHANGE_CAPTURE);
+        assertThat(this.provider.nativeTransactionLogReader()).isPresent();
+        assertThat(this.provider.ownCommitMarker()).isPresent();
+        assertThat(this.provider.captureReadiness()).isPresent();
         assertThat(this.provider.sharesConnectionsBetweenTransactions()).isFalse();
         assertThat(this.provider.wireProtocolServer()).isPresent();
         assertThat(this.provider.statementAnalyzer()).isPresent();

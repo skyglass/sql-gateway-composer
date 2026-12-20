@@ -34,6 +34,9 @@ Make the replicated event log tamper-evident: every journal entry carries a chec
 
 * The scenarios of `transaction-checksum-verifier` pass.
 * The demo slice works at its test level, and its scenarios are no longer `@pending`.
+* A checksum difference on a database of an exclusive replicable virtual schema stops the apply to that database
+  before its next transaction, by default, or repairs it from the transaction log when the schema chose `repair`
+  (ADR-212); the schema's other databases go on.
 
 ## Tasks
 

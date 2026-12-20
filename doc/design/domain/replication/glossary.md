@@ -4,7 +4,8 @@ The ubiquitous language of the replication bounded context (naming: ADR-23). Act
 
 | Term | Definition |
 |---|---|
-| Replicable schema | A schema declared with `CREATE REPLICABLE SCHEMA`, whose committed transactions the gateway captures from the reference database's native transaction log into its transaction log and applies to every subscriber (ADR-160). |
+| Replicable schema | A schema the gateway replicates to subscriber databases through its own transaction log, in one of two kinds: a captured replicable schema or an exclusive replicable virtual schema (ADR-160). |
+| Captured replicable schema | A replicable schema declared with `CREATE REPLICABLE SCHEMA`, whose committed transactions the gateway captures from the reference database's native transaction log into its transaction log and applies to every subscriber (ADR-160). |
 | Exclusive replicable virtual schema | A replicable schema that only the gateway writes: a write commits to the transaction log first, and the reference and the subscribers follow it (ADR-154, ADR-160). |
 | Native transaction log | A database's own record of its committed transactions, such as PostgreSQL's write-ahead log; the gateway reads it through the provider's `NativeTransactionLogReader` and translates it into its transaction log (ADR-160). |
 | Subscriber | A database that receives every transaction of a replicable schema in commit order and can become the reference. |

@@ -170,3 +170,67 @@ versions and steps to reproduce (`document-database-issue`). Entries are `DB-<n>
 * **Workaround:** the PostgreSQL session relay decides a named statement it passed to the database again at each
   `Bind`, from its text, and answers it itself when the decision is no longer to pass it.
 * **Depends on it:** `PostgresqlSessionRelay`, `dsn~buffered-asynchronous-writes~1`.
+
+### DB-13 Logical decoding does not report the role that committed a change (DOCUMENTED, SURPRISING)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`), `pgoutput` protocol version 1; 2026-12-20.
+* **What happens:** `pgoutput` reports each transaction's commit position and commit time, and each row change with
+  its relation, but neither the role nor the session that made it. We assumed the decoded stream could tell who wrote a
+  row, so a replicable schema could tell a direct writer from the gateway by its role.
+* **Reproduce:** `ChangeVisibilityProbeIT.decodingNamesNoRoleAndMissesDdlSequencesAndLargeObjects`.
+* **Workaround:** the gateway marks its own commits with a replication origin, which decoding reports and can leave out
+  (`origin = none`), see DB-15.
+* **Depends on it:** ADR-160, `req~journal-only-writer~1`, `doc/experiments/change-visibility.md`.
+
+### DB-14 The commit time of a table's rows misses a `DELETE` and a `TRUNCATE` (DOCUMENTED)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`), `track_commit_timestamp=on`; 2026-12-20.
+* **What happens:** the newest `pg_xact_commit_timestamp(xmin)` of a table's rows moves with an `INSERT`, `UPDATE`, or
+  `COPY`, but a `DELETE` removes rows without changing the commit time of the rest, and after a `TRUNCATE` there is no
+  row to ask. PostgreSQL keeps no last commit time per table. We assumed, from a database that keeps one per table, that
+  comparing it with the time recorded after the gateway's last apply would catch every direct write.
+* **Reproduce:** `ChangeVisibilityProbeIT.theCommitTimesOfRowsMissADeleteAndATruncateButTheTablesFileShowsATruncate`.
+* **Workaround:** detect direct writes from logical decoding (DB-13, DB-15); a `TRUNCATE` also changes the table's
+  `relfilenode`.
+* **Depends on it:** `req~journal-only-writer~1`, `doc/experiments/change-visibility.md`.
+
+### DB-15 Replication origins, event triggers, and slots need rights a managed PostgreSQL's DBA does not have (DOCUMENTED)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`); 2026-12-20.
+* **What happens:** a DBA without superuser (ADR-59) is refused with `42501` when creating a replication origin
+  (`pg_replication_origin_create`), an event trigger, or a logical replication slot. A slot
+  nobody reads keeps the write-ahead log until `max_slot_wal_keep_size` (default unlimited); past it the slot is
+  `lost`, and reading it fails with `55000`.
+* **Reproduce:** `ChangeVisibilityProbeIT`, the tests `aSlotNeedsTheReplicationAttributeWhichTheDbaDoesNotHave`,
+  `onlyASuperuserCreatesAnEventTriggerWhichSeesTheDdlOfTheSchema`,
+  `aReplicationOriginMarksTheGatewaysOwnCommitsSoDecodingCanLeaveThemOut`, and
+  and `SlotRetentionProbeIT`.
+  A publication `FOR TABLES IN SCHEMA` may be created only by a superuser.
+* **Workaround:** the provider's administrator gives the capture login `REPLICATION`, creates the schema's publication
+  (`CaptureReadiness` reports it missing, `E-PG-16`), and grants the gateway's login the origin
+  functions (`GRANT EXECUTE ON FUNCTION pg_replication_origin_create(text) ...`); the DBA's guide sets
+  `max_slot_wal_keep_size`.
+* **Depends on it:** ADR-160, `doc/experiments/change-visibility.md`.
+
+### DB-16 A replication origin is used by one session at a time (DOCUMENTED)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`); 2026-12-20.
+* **What happens:** while one session has set up a replication origin (`pg_replication_origin_session_setup`), a second
+  session that sets up the same origin is refused with `55006` ("replication origin ... is already active"). We assumed
+  every applying session could carry the gateway's mark at once.
+* **Reproduce:** `PostgresqlChangeCaptureIT.aMarkIsHeldByOneSessionAtATime`.
+* **Workaround:** one session per database carries the mark, the leader's apply session (ADR-196); a session that
+  applies in parallel needs a mark of its own, which the capture also counts as the gateway's.
+* **Depends on it:** ADR-212, `PostgresqlOwnCommitMarker`.
+
+### DB-17 A published table without a key refuses its updates and deletes (DOCUMENTED, SURPRISING)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`); 2026-12-20.
+* **What happens:** once a publication that publishes updates and deletes covers a table without a primary key or a
+  replica identity, every `UPDATE` and `DELETE` of the table is refused with `55000` ("cannot update table ...
+  because it does not have a replica identity and publishes updates"); inserts still work. We assumed capturing a
+  schema changed nothing for its writers.
+* **Reproduce:** `PostgresqlChangeCaptureIT.aPublishedTableWithoutAKeyRefusesUpdatesAndTheReadinessNamesIt`.
+* **Workaround:** `CaptureReadiness` names every such table before the capture starts (`E-PG-17`); the DBA adds a
+  primary key or sets `REPLICA IDENTITY USING INDEX` or `FULL`.
+* **Depends on it:** ADR-213, `PostgresqlCaptureReadiness`.

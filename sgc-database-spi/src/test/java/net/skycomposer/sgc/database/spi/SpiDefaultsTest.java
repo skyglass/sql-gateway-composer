@@ -32,6 +32,10 @@ class SpiDefaultsTest {
         assertThat(provider.sqlDialect()).isEmpty();
         assertThat(provider.structureCatalog()).isEmpty();
         assertThat(provider.resultTables()).isEmpty();
+        assertThat(provider.logApplier()).isEmpty();
+        assertThat(provider.nativeTransactionLogReader()).isEmpty();
+        assertThat(provider.ownCommitMarker()).isEmpty();
+        assertThat(provider.captureReadiness()).isEmpty();
     }
 
     @Test

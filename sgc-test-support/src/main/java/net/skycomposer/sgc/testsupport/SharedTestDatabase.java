@@ -225,7 +225,9 @@ public final class SharedTestDatabase {
                     .withCreateContainerCmdModifier(command -> command.withEntrypoint("sh", "-c", ENTRYPOINT))
                     .withCommand("postgres", "-c", "fsync=off", "-c", "ssl=on", "-c",
                             "ssl_cert_file=/certs/server.pem", "-c", "ssl_key_file=/var/lib/postgresql/server.key",
-                            "-c", "hba_file=/certs/pg_hba.conf")
+                            "-c", "hba_file=/certs/pg_hba.conf", "-c", "wal_level=logical", "-c",
+                            "track_commit_timestamp=on", "-c", "max_replication_slots=10", "-c",
+                            "max_slot_wal_keep_size=1GB")
                     .withLabel("net.skycomposer.sgc.shared-test-database", "true")
                     .withNetwork(TestNetwork.shared())
                     .withNetworkAliases(NETWORK_ALIAS)

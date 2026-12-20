@@ -8,7 +8,7 @@ error-tags:
     highest-index: 6
   PG:
     packages: [net.skycomposer.sgc.database.postgresql]
-    highest-index: 12
+    highest-index: 17
   IDP:
     packages: [net.skycomposer.sgc.identity]
     highest-index: 14

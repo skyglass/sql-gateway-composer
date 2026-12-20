@@ -63,4 +63,19 @@ public interface DatabaseProvider {
     default Optional<LogApplier> logApplier() {
         return Optional.empty();
     }
+
+    /** @return the reader of a schema's changes from the database's own log (ADR-213), with {@code CHANGE_CAPTURE} */
+    default Optional<NativeTransactionLogReader> nativeTransactionLogReader() {
+        return Optional.empty();
+    }
+
+    /** @return the marker of the gateway's own commits (ADR-212, ADR-213), with {@code CHANGE_CAPTURE} */
+    default Optional<OwnCommitMarker> ownCommitMarker() {
+        return Optional.empty();
+    }
+
+    /** @return the check that the database can capture a schema (ADR-213), with {@code CHANGE_CAPTURE} */
+    default Optional<CaptureReadiness> captureReadiness() {
+        return Optional.empty();
+    }
 }
