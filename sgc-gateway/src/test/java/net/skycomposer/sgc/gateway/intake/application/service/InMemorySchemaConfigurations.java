@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import net.skycomposer.sgc.gateway.intake.application.port.SchemaConfigurations;
+import net.skycomposer.sgc.gateway.intake.domain.DatabaseState;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaMode;
@@ -67,5 +68,37 @@ class InMemorySchemaConfigurations implements SchemaConfigurations {
     @Override
     public List<SchemaDeclaration> all() {
         return List.copyOf(this.stored.values());
+    }
+
+    @Override
+    public boolean declareExclusive(final SchemaConfiguration configuration, final String declaredBy,
+            final Map<String, DatabaseState> databases) {
+        if (this.stored.containsKey(configuration.schema())) {
+            return false;
+        }
+        this.stored.put(configuration.schema(), new SchemaDeclaration(configuration, declaredBy, Instant.EPOCH,
+                databases));
+        this.audit.add(declaredBy + " declared " + configuration.schema());
+        return true;
+    }
+
+    @Override
+    public boolean endExclusive(final String schema, final String endedBy) {
+        final SchemaDeclaration removed = this.stored.get(schema);
+        if (removed == null || removed.configuration().mode() != SchemaMode.EXCLUSIVE_REPLICABLE) {
+            return false;
+        }
+        this.stored.remove(schema);
+        this.audit.add(endedBy + " ended " + schema);
+        return true;
+    }
+
+    @Override
+    public void changeState(final String schema, final String database, final DatabaseState state) {
+        final SchemaDeclaration declared = this.stored.get(schema);
+        final Map<String, DatabaseState> databases = new java.util.LinkedHashMap<>(declared.databases());
+        databases.put(database, state);
+        this.stored.put(schema, new SchemaDeclaration(declared.configuration(), declared.declaredBy(),
+                declared.declaredAt(), databases));
     }
 }

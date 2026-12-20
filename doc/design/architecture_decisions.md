@@ -2894,18 +2894,24 @@ follow a transaction log that only the gateway writes (maintainer, 2026-12-07):
   the transaction's commit. The reference and every subscriber then apply the entries in log order, exactly once. In each
   database only the gateway's apply login may write the schema; a deviation turns readiness down. A subscriber is a
   configured reference with its own apply and catalog login, and each database of the schema has its own state
-  (maintainer, 2026-12-20, gap review of GH-104).
+  (maintainer, 2026-12-20, gap review of GH-104). Another writer is a login, no superuser, that owns the schema, holds a
+  write privilege on it or its tables, or may take a role that does; a login that may act as the apply login itself,
+  such as the DBA who created it, holds the gateway's own power and is not counted (maintainer, 2026-12-20,
+  `thrt~a-login-that-may-act-as-the-apply-login-writes-an-exclusive-schema~1`).
 * **Authorization.** The client's own login reaches PostgreSQL (ADR-145); the credentials of the source catalog and of
   the log's storage are secret references read from Vault (ADR-137).
 
 Considered and rejected: the gateway as catalog of the customer's own tables and the customer's catalog as the log
 (both recorded earlier on 2026-12-07), because the schema must not depend on the installation it started from.
 
-Status: proposed
+Status: draft
 
 Covers:
 - `constr~database-neutral-core~1`
 - `constr~event-sourcing-integrity~1`
+- `thrt~a-login-that-may-act-as-the-apply-login-writes-an-exclusive-schema~1`
+
+Needs: impl, utest
 
 #### ADR-155: Object storage behind one port: the filesystem in tests, SeaweedFS in containers, S3 on AWS
 `dsn~object-storage-behind-one-port~1`

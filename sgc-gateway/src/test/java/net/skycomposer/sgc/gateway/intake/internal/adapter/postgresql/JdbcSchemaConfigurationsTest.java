@@ -68,6 +68,63 @@ class JdbcSchemaConfigurationsTest {
         verify(this.jdbc, times(4)).sql(startsWith(READ));
     }
 
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void declaresAnExclusiveSchemaWithItsDatabasesInOrderChangesTheirStatesAndEndsIt() {
+        final java.util.Map<String, net.skycomposer.sgc.gateway.intake.domain.DatabaseState> states =
+                new java.util.LinkedHashMap<>();
+        states.put("rewind-bank", net.skycomposer.sgc.gateway.intake.domain.DatabaseState.READY);
+        states.put("rewind-bank-copy", net.skycomposer.sgc.gateway.intake.domain.DatabaseState.UNREACHABLE);
+        assertThat(this.configurations.declareExclusive(new SchemaConfiguration("bank",
+                SchemaMode.EXCLUSIVE_REPLICABLE, "rewind-bank"), "dana", states)).isTrue();
+        verify(this.statement).param("databases", "rewind-bank\u001frewind-bank-copy");
+        verify(this.statement).param("states", "READY\u001fUNREACHABLE");
+        this.configurations.changeState("bank", "rewind-bank-copy",
+                net.skycomposer.sgc.gateway.intake.domain.DatabaseState.DEVIATING);
+        verify(this.statement).param("state", "DEVIATING");
+        assertThat(this.configurations.endExclusive("bank", "dana")).isTrue();
+        verify(this.statement).param("endedBy", "dana");
+        this.configurations.find(Set.of("bank"));
+        verify(this.jdbc, times(1)).sql(startsWith(READ));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listsEveryDeclarationWithItsDatabasesInTheirOrder() throws SQLException {
+        final ResultSet database = mock(ResultSet.class);
+        when(database.getString("schema_name")).thenReturn("bank");
+        when(database.getString("database")).thenReturn("rewind-bank", "rewind-bank-copy");
+        when(database.getString("state")).thenReturn("READY", "DEVIATING");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            final org.springframework.jdbc.core.RowCallbackHandler handler = invocation.getArgument(0);
+            handler.processRow(database);
+            handler.processRow(database);
+            return null;
+        }).when(this.statement).query(any(org.springframework.jdbc.core.RowCallbackHandler.class));
+        final ResultSet declared = mock(ResultSet.class);
+        when(declared.getString("schema_name")).thenReturn("bank", "bank", "accounts", "accounts");
+        when(declared.getString("mode")).thenReturn("EXCLUSIVE_REPLICABLE", "BUFFERED");
+        when(declared.getString("reference")).thenReturn("rewind-bank");
+        when(declared.getString("declared_by")).thenReturn("dana");
+        when(declared.getTimestamp("declared_at")).thenReturn(new java.sql.Timestamp(0));
+        final JdbcClient.MappedQuerySpec<net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration> rows =
+                mock(JdbcClient.MappedQuerySpec.class);
+        final java.util.concurrent.atomic.AtomicReference<RowMapper<net.skycomposer.sgc.gateway.intake.domain
+                .SchemaDeclaration>> mapper = new java.util.concurrent.atomic.AtomicReference<>();
+        when(this.statement.query(any(RowMapper.class))).thenAnswer(invocation -> {
+            mapper.set(invocation.getArgument(0));
+            return rows;
+        });
+        when(rows.list()).thenAnswer(invocation -> List.of(mapper.get().mapRow(declared, 1),
+                mapper.get().mapRow(declared, 2)));
+        assertThat(this.configurations.all()).satisfiesExactly(
+                bank -> assertThat(bank.databases()).containsExactly(
+                        java.util.Map.entry("rewind-bank", net.skycomposer.sgc.gateway.intake.domain.DatabaseState.READY),
+                        java.util.Map.entry("rewind-bank-copy",
+                                net.skycomposer.sgc.gateway.intake.domain.DatabaseState.DEVIATING)),
+                accounts -> assertThat(accounts.databases()).isEmpty());
+    }
+
     // [utest -> dsn~buffered-asynchronous-writes~1]
     @Test
     void listsTheBufferedRegistrationsByReferenceAndEndsOneWithItsAuditRow() {

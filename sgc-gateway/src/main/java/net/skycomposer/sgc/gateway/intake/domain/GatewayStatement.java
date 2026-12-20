@@ -24,6 +24,39 @@ public sealed interface GatewayStatement {
         }
     }
 
+    /**
+     * {@code CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA <schema> USING POSTGRESQL AT <reference> [, <subscriber> ...]}
+     * (ADR-154).
+     *
+     * @param schema    the schema
+     * @param databases the databases it names, the reference first, in the statement's order
+     * @param option    an option of a later issue the statement carries, such as {@code WITH TRANSACTION_LOG}; empty
+     *                  for none
+     */
+    @ValueObject
+    record DeclareExclusive(String schema, java.util.List<String> databases, java.util.Optional<String> option)
+            implements GatewayStatement {
+        /** Validates the statement and copies its databases. */
+        public DeclareExclusive {
+            Objects.requireNonNull(schema, "schema");
+            databases = java.util.List.copyOf(databases);
+            Objects.requireNonNull(option, "option");
+        }
+    }
+
+    /**
+     * {@code DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA <schema>}.
+     *
+     * @param schema the schema
+     */
+    @ValueObject
+    record EndExclusive(String schema) implements GatewayStatement {
+        /** Validates the statement. */
+        public EndExclusive {
+            Objects.requireNonNull(schema, "schema");
+        }
+    }
+
     /** {@code SHOW GATEWAY SCHEMAS}. */
     @ValueObject
     record ListDeclarations() implements GatewayStatement {

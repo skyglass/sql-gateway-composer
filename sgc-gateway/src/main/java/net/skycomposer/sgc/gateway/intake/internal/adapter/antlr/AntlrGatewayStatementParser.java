@@ -27,7 +27,8 @@ import net.skycomposer.sgc.gateway.intake.internal.adapter.antlr.grammar.Gateway
 @Component
 class AntlrGatewayStatementParser implements GatewayStatementParser {
     private static final Pattern GATEWAY_STATEMENT = Pattern.compile(
-            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
+            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|(?:CREATE|DROP)\\s++EXCLUSIVE\\s++REPLICABLE\\b"
+                    + "|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
             Pattern.CASE_INSENSITIVE);
 
     @Override
@@ -83,6 +84,16 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
         if (parsed.dropSchema() != null) {
             return Optional.of(new GatewayStatement.Removed("DROP GATEWAY SCHEMA"));
         }
+        if (parsed.createExclusive() != null) {
+            final GatewayStatementsParser.CreateExclusiveContext declared = parsed.createExclusive();
+            return Optional.of(new GatewayStatement.DeclareExclusive(name(declared.schema),
+                    declared.databases.stream().map(AntlrGatewayStatementParser::name).toList(),
+                    Optional.ofNullable(declared.exclusiveOption()).map(option -> statement.substring(
+                            option.start.getStartIndex(), option.stop.getStopIndex() + 1))));
+        }
+        if (parsed.dropExclusive() != null) {
+            return Optional.of(new GatewayStatement.EndExclusive(name(parsed.dropExclusive().schema)));
+        }
         if (parsed.showOutcome() != null) {
             return Optional.of(new GatewayStatement.ShowOutcome(text(parsed.showOutcome().asked.getText()),
                     Optional.ofNullable(parsed.showOutcome().duration).map(duration -> text(duration.getText()))));
@@ -108,6 +119,13 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
             return Optional.of(new GatewayStatement.CancelQuery(text(parsed.cancelQuery().queryId.getText())));
         }
         return Optional.empty();
+    }
+
+    /** @return a name as the database reads it: a quoted name without its quotes, any other in lower case */
+    private static String name(final GatewayStatementsParser.NameContext name) {
+        final String written = name.getText();
+        return written.startsWith("\"") ? written.substring(1, written.length() - 1).replace("\"\"", "\"")
+                : written.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** @return a string literal's text, without its quotes, with each doubled quote single */

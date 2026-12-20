@@ -1,4 +1,3 @@
-@pending
 Feature: exclusive-schema-declarer
   The DBA declares an empty schema on the reference and its subscribers as an exclusive replicable virtual schema, which from then on only the gateway writes, and ends the declaration again; the gateway validates every database and registers the schema on all of them or on none.
 
@@ -10,6 +9,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-declares-an-empty-schema-on-every-database~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: Declare an empty schema on the reference and a subscriber
     When Dana runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\""
     Then the statement completes
@@ -19,6 +19,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-refuses-a-schema-it-may-not-declare~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario Outline: Refuse a schema that a database does not hold or that the declarer may not declare, and register nothing
     Given <situation>
     When <declarer> runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\""
@@ -33,6 +34,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-refuses-what-it-cannot-replicate-exclusively~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario Outline: Refuse a schema that cannot start exclusive, and register nothing
     Given <situation>
     When Dana runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\""
@@ -42,13 +44,14 @@ Feature: exclusive-schema-declarer
     Examples:
       | situation                                                    | sqlstate | code      | database         |
       | schema "bank" on "rewind-bank" holds table "accounts"        | 55000    | E-SGC-157 | rewind-bank      |
-      | the DBA granted "teller" INSERT on schema "bank" on "rewind-bank-copy" | 55000 | E-SGC-158 | rewind-bank-copy |
+      | the DBA granted "teller" CREATE on schema "bank" on "rewind-bank-copy" | 55000 | E-SGC-158 | rewind-bank-copy |
       | "teller" may SET ROLE "bank_owner" on "rewind-bank"          | 55000    | E-SGC-158 | rewind-bank      |
       | database "rewind-bank-copy" does not answer                  | 08001    | E-SGC-162 | rewind-bank-copy |
 
   @id:scn~statement-intake.exclusive-schema-declarer-refuses-a-statement-it-cannot-take~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario Outline: Refuse a statement it cannot take, and register nothing
     When Dana runs "<statement>"
     Then the statement is refused with SQLSTATE "<sqlstate>" and error code "<code>"
@@ -65,6 +68,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-refuses-a-declaration-inside-a-transaction~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: Refuse a declaration inside a transaction
     When Dana runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\"" inside a transaction
     Then the statement is refused with SQLSTATE "25001" and error code "E-SGC-30"
@@ -73,6 +77,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-declares-a-schema-once~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: Declare a schema once, also when two instances take the statement at the same moment
     Given a second gateway instance serves the same reference
     When Dana runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\"" through both instances at the same moment
@@ -83,6 +88,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-refuses-writes-until-the-log-is-written~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario Outline: Refuse a write or a structure change until the schema's log is written, and pass a read
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy"
     When <client> runs "<statement>" through the gateway
@@ -97,6 +103,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-marks-a-database-deviating-when-another-login-may-write~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: Mark a database deviating when another login may write the schema later
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy"
     When the DBA grants "teller" UPDATE on a table of schema "bank" on "rewind-bank-copy"
@@ -107,6 +114,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-warns-of-a-capture-problem~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: Warn of a problem of a database's change capture, and declare the schema
     Given database "rewind-bank-copy" has no publication for schema "bank"
     When Dana runs "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT \"rewind-bank\", \"rewind-bank-copy\""
@@ -115,6 +123,7 @@ Feature: exclusive-schema-declarer
   @id:scn~statement-intake.exclusive-schema-declarer-ends-a-declaration~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
+  # Needs: at
   Scenario: End a declaration, and leave the schema to the DBA
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy"
     When Dana runs "DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank"

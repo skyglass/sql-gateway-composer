@@ -241,14 +241,15 @@ its reference database, so nothing needs declaring. A configuration says how the
 | none | goes unchanged to the schema's reference | goes unchanged to the schema's reference |
 | `BUFFERED` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until buffered writes arrive |
 | `REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until replication arrives |
+| `EXCLUSIVE_REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until the gateway writes the schema's transaction log |
 
 ### Schemas need no declaration
 
 The DBA creates each schema with its roles and grants ([Set up the database](set-up-the-database.md)), and the gateway
 passes it through to your session's reference: nothing needs declaring. The gateway registers a schema as `BUFFERED` at
-its first asynchronous write. A replicable schema is declared with `CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA` when the
-issue `create-an-exclusive-replicable-virtual-schema` brings it; the replicable declarations that exist already stay,
-and are listed.
+its first asynchronous write. A schema that only the gateway writes, on its reference and its subscribers, is declared
+with `CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA` (below); the replicable declarations that exist already stay, and are
+listed.
 
 `CREATE GATEWAY SCHEMA` and `DROP GATEWAY SCHEMA` were removed: the gateway refuses them with SQLSTATE `0A000`, inside
 a transaction or not, and changes nothing.
@@ -271,19 +272,60 @@ SHOW GATEWAY SCHEMAS;
 ```
 
 ```text
-  schema  |    mode    |  reference  | declared_by |         declared_at
-----------+------------+-------------+-------------+-----------------------------
- accounts | BUFFERED   | rewind-bank | teller      | 2026-12-16T10:00:00.123456Z
- ledger   | REPLICABLE | rewind-bank |             | 2026-12-09T10:00:00.123456Z
+  schema  |         mode         |  reference  | declared_by |         declared_at         |                  databases
+----------+----------------------+-------------+-------------+-----------------------------+--------------------------------------------
+ accounts | BUFFERED             | rewind-bank | teller      | 2026-12-16T10:00:00.123456Z |
+ bank     | EXCLUSIVE_REPLICABLE | rewind-bank | dana        | 2026-12-20T10:00:00.123456Z | rewind-bank: ready, rewind-bank-copy: ready
+ ledger   | REPLICABLE           | rewind-bank |             | 2026-12-09T10:00:00.123456Z |
 ```
+
+The column `databases` names each database of an exclusive replicable virtual schema with its state: `ready` when only
+the gateway's apply login may write the schema there, `unreachable` when the database did not answer the gateway's
+latest check, and `deviating` when another login may write it or the schema is gone.
 
 Run it outside a transaction; inside one it is refused with SQLSTATE `25001` and `E-SGC-30`.
 
 In the extended protocol, send a gateway statement on its own before `Sync`, as every driver does for one statement;
 a round that mixes it with database statements is refused with `E-PG-7`.
 
-Until `CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA` arrives, the DBA writes a replicable configuration into the
-configuration database, without an audit row:
+### Declare an exclusive replicable virtual schema
+
+An exclusive replicable virtual schema is written only by the gateway, through its own transaction log, on your
+session's reference and on each subscriber you name. The gateway never creates the schema: on every database, the DBA
+creates it empty, owned by a role whose only member with its privileges is that database's apply login, and makes you
+a member of that role without its privileges ([Set up the database](set-up-the-database.md#an-exclusive-replicable-virtual-schema)).
+Then you declare it once, outside a transaction:
+
+```sql
+CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT "rewind-bank", "rewind-bank-copy";
+```
+
+The gateway inspects every database it names through its catalog login before it writes anything, and declares the
+schema on all of them or on none, with an audit row that names you. A problem of a database's change capture, such as
+a missing publication, does not stop the declaration: the answer carries it as a notice with `W-SGC-163` and the
+problem's own code. Until the gateway writes the schema's transaction log, every write and structure change of a client
+into the schema is refused with `E-SGC-20`, and reads pass.
+
+| Refusal | SQLSTATE | Code | What to do |
+|---|---|---|---|
+| inside a transaction | `25001` | `E-SGC-30` | run it outside a transaction |
+| an option of a later release: `WITH TRANSACTION_LOG`, `BASED ON ICEBERG`, `BASED ON POSTGRESQL SCHEMA` | `0A000` | `E-SGC-160` | leave it out: the schema starts empty |
+| a database that is not a reference of the gateway | `42704` | `E-SGC-156` | name only configured references with a catalog login |
+| the schema is declared already | `42P06` | `E-SGC-159` | look at `SHOW GATEWAY SCHEMAS`; end the declaration first |
+| a database does not answer | `08001` | `E-SGC-162` | check the database and its catalog login, then run it again |
+| a database has no such schema, or you are no member of its owner role | `42501` | `E-SGC-155` | ask the DBA for the setup below |
+| the schema holds tables | `55000` | `E-SGC-157` | declare an empty schema |
+| another login may write the schema | `55000` | `E-SGC-158` | revoke its write privileges and its membership with `SET` in the owner role |
+
+The gateway checks the databases in the order the statement names them, and refuses with the first one that is not
+fit. Later, the readiness checks every declared database again: a database where another login may write the schema
+turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`.
+
+`DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
+DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`.
+
+Until then, a replicable configuration of the older kind is written by the DBA into the configuration database, without
+an audit row:
 
 ```sql
 INSERT INTO sgc.sgc_gateway_schema (schema_name, mode, reference, declared_by, declared_at)

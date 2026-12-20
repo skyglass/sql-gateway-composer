@@ -94,6 +94,55 @@ public final class SharedTestDatabase {
     }
 
     /**
+     * Creates a further database of the shared container once, as its superuser, and lets the DBA work in it by the
+     * user guide's block {@code dba-database}, such as a subscriber of an exclusive replicable virtual schema.
+     *
+     * @param database the database's name
+     * @throws SQLException if PostgreSQL refuses
+     */
+    public static void createDatabase(final String database) throws SQLException {
+        final PostgreSQLContainer container = container();
+        try (Connection connection = DriverManager.getConnection(container.getJdbcUrl(), container.getUsername(),
+                container.getPassword())) {
+            if (names(connection, "SELECT datname FROM pg_database WHERE datname = '" + database + "'").isEmpty()) {
+                DatabaseCollisions.execute(connection, "CREATE DATABASE " + database);
+            }
+            FreshDatabaseSetup.guide().apply(connection, "dba-database", Map.of("DBA", DBA, "DATABASE", database));
+        }
+    }
+
+    /**
+     * Opens a connection of the shared container's DBA to one of its databases.
+     *
+     * @param database the database
+     * @return the connection; the caller closes it
+     * @throws SQLException if the DBA cannot log in
+     */
+    public static Connection asDba(final String database) throws SQLException {
+        final PostgreSQLContainer container = container();
+        return DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
+                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + database, DBA,
+                container.getPassword());
+    }
+
+    /**
+     * Applies a part of the user guide's database setup as the shared container's DBA in one of its databases.
+     *
+     * @param database the database
+     * @param part     the part of the page {@link FreshDatabaseSetup#PAGE}
+     * @param values   the value of each placeholder; {@code DATABASE} is the given database unless given
+     * @throws SQLException if PostgreSQL refuses a statement
+     */
+    public static void applySetup(final String database, final String part, final Map<String, String> values)
+            throws SQLException {
+        final Map<String, String> filled = new HashMap<>(values);
+        filled.putIfAbsent("DATABASE", database);
+        try (Connection connection = asDba(database)) {
+            FreshDatabaseSetup.guide().apply(connection, part, filled);
+        }
+    }
+
+    /**
      * Drops schemas with what they hold, whoever owns them, as the container's superuser: a test JVM of another build
      * may have left one. A fixture's roles are dropped by the DBA who created them, who alone can revoke what it granted
      * (DB-10).
@@ -105,6 +154,22 @@ public final class SharedTestDatabase {
         final PostgreSQLContainer container = container();
         try (Connection connection = DriverManager.getConnection(container.getJdbcUrl(), container.getUsername(),
                 container.getPassword())) {
+            DatabaseCollisions.execute(connection, "DROP SCHEMA IF EXISTS " + String.join(", ", schemas) + " CASCADE");
+        }
+    }
+
+    /**
+     * Drops schemas of one of the shared container's databases with what they hold, as the container's superuser.
+     *
+     * @param database the database
+     * @param schemas  the schemas
+     * @throws SQLException if PostgreSQL refuses
+     */
+    public static void dropSchemasIn(final String database, final String... schemas) throws SQLException {
+        final PostgreSQLContainer container = container();
+        try (Connection connection = DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
+                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + database,
+                container.getUsername(), container.getPassword())) {
             DatabaseCollisions.execute(connection, "DROP SCHEMA IF EXISTS " + String.join(", ", schemas) + " CASCADE");
         }
     }

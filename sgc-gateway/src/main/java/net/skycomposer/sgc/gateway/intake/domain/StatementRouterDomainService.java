@@ -24,6 +24,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 @Service
 public final class StatementRouterDomainService {
     private static final String REPLICATE_ISSUE = "replicate-a-replicable-schema-to-a-subscriber-database";
+    private static final String EXCLUSIVE_ISSUE = "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql";
 
     private final String defaultReference;
 
@@ -124,12 +125,18 @@ public final class StatementRouterDomainService {
         if (analysis.kind() == StatementKind.READ || analysis.kind() == StatementKind.SESSION) {
             return RouteDecision.passThrough(reference);
         }
-        return named.stream().filter(configuration -> configuration.mode() == SchemaMode.REPLICABLE)
+        return named.stream().filter(configuration -> configuration.mode() == SchemaMode.REPLICABLE
+                || configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
                 .min(Comparator.comparing(SchemaConfiguration::schema))
                 .map(configuration -> notAvailableYet(Route.REPLICATE, configuration.schema(), reference,
-                        REPLICATE_ISSUE))
+                        replicationIssue(configuration.mode())))
                 .orElseGet(() -> mode == WriteMode.ASYNCHRONOUS ? RouteDecision.buffer(reference)
                         : RouteDecision.passThrough(reference));
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private static String replicationIssue(final SchemaMode mode) {
+        return mode == SchemaMode.EXCLUSIVE_REPLICABLE ? EXCLUSIVE_ISSUE : REPLICATE_ISSUE;
     }
 
     /**

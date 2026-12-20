@@ -12,8 +12,19 @@ public sealed interface GatewayAnswer {
      * A completed command without rows.
      *
      * @param commandTag the command's tag, such as {@code CREATE GATEWAY SCHEMA}
+     * @param warning    a warning with the gateway's warning code, which the client gets as a notice; empty for none
      */
-    record Completed(String commandTag) implements GatewayAnswer {
+    record Completed(String commandTag, String warning) implements GatewayAnswer {
+        /** Refuses a completion without its tag or warning. */
+        public Completed {
+            java.util.Objects.requireNonNull(commandTag, "commandTag");
+            java.util.Objects.requireNonNull(warning, "warning");
+        }
+
+        /** @param commandTag the command's tag, without a warning */
+        public Completed(final String commandTag) {
+            this(commandTag, "");
+        }
     }
 
     /**

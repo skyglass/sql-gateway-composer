@@ -243,8 +243,13 @@ versions and steps to reproduce (`document-database-issue`). Entries are `DB-<n>
   the schema belongs to the role, the DBA's `GRANT` on it is refused (`42501`). `pg_has_role(dba, role, 'MEMBER')`
   stays true while `'SET'` and `'USAGE'` are false, and the DBA's `INSERT` into the schema is refused. We assumed the
   creator could give the role a schema directly.
-* **Reproduce:** the ownership probe of GH-104 on the shared test database; `ExclusiveSchemaOwnershipProbeIT` keeps it.
+* **Reproduce:** the ownership probe of GH-104 on the shared test database; the background of the scenarios of
+  `exclusive-schema-declarer` applies the setup in this order and checks the DBA's membership.
 * **Workaround:** the DBA grants itself the role `WITH SET TRUE, INHERIT FALSE`, creates the schema with the role as
   owner, grants `SELECT` to the clients, and revokes the `SET` option again; the DBA stays a member that may declare
   the schema and cannot write it (`create-an-exclusive-replicable-virtual-schema`).
+* **Also:** a DBA whose `createrole_self_grant` is `set, inherit` holds `SET` and `INHERIT` on every role it creates,
+  granted as by the bootstrap superuser, which the DBA cannot revoke; through the apply login it may then act as the
+  owner role. The setup turns `createrole_self_grant` off for the owner role, and the gateway does not count a login
+  that may act as the apply login as another writer (ADR-154).
 * **Depends on it:** ADR-173, the declaration of an exclusive replicable virtual schema.

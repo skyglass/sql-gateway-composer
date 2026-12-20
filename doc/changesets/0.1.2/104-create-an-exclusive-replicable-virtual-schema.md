@@ -1,4 +1,4 @@
-# Create an Exclusive Replicable Virtual Schema
+# GH-104 Create an Exclusive Replicable Virtual Schema
 
 **Milestone:** OS-1
 
@@ -99,10 +99,10 @@ written (creating `accounts` moved to `commit-writes-to-the-transaction-log-and-
 
 ## Tasks
 
-- [ ] Specify the requirement and its scenarios; add "exclusive replicable virtual schema" and "transaction log" to the
+- [x] Specify the requirement and its scenarios; add "exclusive replicable virtual schema" and "transaction log" to the
       context's glossary.
-- [ ] Write the statements, the declaration row with its per-database state, the grant check, and the status view.
-- [ ] Run the product discovery review before committing a visible change.
+- [x] Write the statements, the declaration row with its per-database state, the grant check, and the status view.
+- [x] Run the product discovery review before committing a visible change.
 - [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
 
 ## Trace Targets
@@ -130,3 +130,16 @@ replicable virtual schemas with SQL (its per-schema state that refuses statement
 | events-stay-the-source-of-truth | FLAG | PASS | the declaration is configuration in plain tables with audit rows (ADR-77); its log comes with 033.3.1 | |
 | built-as-the-gateways-own-client | FLAG | PASS | a row of the configuration schema, as ADR-77 and ADR-173 require | |
 | contract-derived-before-code | FLAG | PASS | the contract above, with the interruption between registering and answering | |
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| A declaration never creates the schema; a missing schema is refused with `42501`, an error code, and the DBA's step; an existing one is validated before it is registered, and the client gets a success answer | `exclusive-schema-declarer/scenarios.feature` in `GatewayCucumberIT` (`ExclusiveSchemaDeclarerUseCaseAcceptanceTest`, real PostgreSQL, 20 of 20 examples green on 2026-12-20); `schema_declaration_domain_service.feature` in `DomainClassCucumberTest`; `ExclusiveSchemaDeclarerUseCaseTest` | Verified |
+| `SHOW GATEWAY SCHEMAS` lists `EXCLUSIVE_REPLICABLE` and a last column `databases` | the listing steps of the use-case scenarios; `ProtocolGatewayStatementsTest` (six columns, `databases` last) | Verified |
+| (`Slow`) declares on the reference and the subscriber; a missing schema, an unknown reference, `BASED ON ICEBERG`, and `TRANSACTION_LOG = 'ICEBERG'` are refused; `DROP` ends the declaration | the use-case scenarios on the reference `rewind-bank` and the subscriber `rewind-bank-copy`; `AntlrGatewayStatementParserTest` | Verified |
+| A write or a structure change into a declared schema is refused until the log is written; a read passes | `statement_router_domain_service.feature` (refuses a write to an exclusive schema until its log is written) | Verified |
+| Each database's state is shown; another writer refuses the declaration, and later sets `deviating` and turns readiness down | the use-case scenarios (grant before and after the declaration, readiness through `exclusiveSchemasHealthIndicator`); `CatalogDatabaseInspectorTest`, `ExclusiveSchemasHealthIndicatorTest`, `PostgresqlStructureCatalogTest` | Verified |
+| Two instances declaring at once register it once, and the other is refused | the use-case scenario through both instances at the same moment; `ExclusiveSchemaDeclarerUseCaseTest.refusesTheSecondOfTwoDeclarationsThatInspectedAtTheSameMoment` | Verified |
+| A capture readiness problem is answered as a warning with its error code | the use-case scenario with W-SGC-163; `CatalogDatabaseInspectorTest` | Verified |
+| The demo slice's documents exist and are traced | `doc/demo/rewind-bank/requirements/create-the-bank-schema-exclusively/` (`@pending @component`, like every Rewind Bank slice until `sgc-demo` runs it); OpenFastTrace trace green | Verified |

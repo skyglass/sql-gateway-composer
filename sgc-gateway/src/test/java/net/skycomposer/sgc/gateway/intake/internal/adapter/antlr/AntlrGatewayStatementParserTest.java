@@ -2,6 +2,9 @@ package net.skycomposer.sgc.gateway.intake.internal.adapter.antlr;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+import java.util.Optional;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -10,6 +13,20 @@ import net.skycomposer.sgc.gateway.intake.domain.GatewayStatement;
 
 class AntlrGatewayStatementParserTest {
     private final AntlrGatewayStatementParser parser = new AntlrGatewayStatementParser();
+
+    @Test
+    void recognizesTheStatementsOfALongRead() {
+        assertThat(this.parser.parse("SELECT sgc.submit_query('SELECT 1', 'k-1')"))
+                .contains(new GatewayStatement.SubmitQuery("SELECT 1", "k-1"));
+        assertThat(this.parser.parse("SELECT * FROM sgc.query_status('q-1')"))
+                .contains(new GatewayStatement.ShowQueryStatus("q-1"));
+        assertThat(this.parser.parse("SELECT * FROM sgc.query_result('q-1')"))
+                .contains(new GatewayStatement.FetchQueryResult("q-1", 0, java.util.OptionalLong.empty()));
+        assertThat(this.parser.parse("SELECT * FROM sgc.query_result('q-1') LIMIT 10 OFFSET 20"))
+                .contains(new GatewayStatement.FetchQueryResult("q-1", 20, java.util.OptionalLong.of(10)));
+        assertThat(this.parser.parse("SELECT sgc.cancel_query('q-1')"))
+                .contains(new GatewayStatement.CancelQuery("q-1"));
+    }
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test
@@ -32,6 +49,27 @@ class AntlrGatewayStatementParserTest {
                 .contains(new GatewayStatement.Removed("DROP GATEWAY SCHEMA"));
         assertThat(this.parser.parse("/* list */ SHOW  GATEWAY\n SCHEMAS"))
                 .contains(new GatewayStatement.ListDeclarations());
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void recognizesAnExclusiveDeclarationWithItsDatabasesAndOptionAndItsEnd() {
+        assertThat(this.parser.parse("create exclusive replicable virtual schema Bank using postgresql at "
+                + "\"rewind-bank\", \"rewind-bank-copy\";"))
+                .contains(new GatewayStatement.DeclareExclusive("bank", List.of("rewind-bank", "rewind-bank-copy"),
+                        Optional.empty()));
+        assertThat(this.parser.parse("CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA \"Odd \"\"Name\"\"\" USING POSTGRESQL "
+                + "AT reference WITH TRANSACTION_LOG = 'ICEBERG'"))
+                .contains(new GatewayStatement.DeclareExclusive("Odd \"Name\"", List.of("reference"),
+                        Optional.of("WITH TRANSACTION_LOG = 'ICEBERG'")));
+        assertThat(this.parser.parse("CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT r "
+                + "BASED ON ICEBERG polaris.bank")).map(parsed -> ((GatewayStatement.DeclareExclusive) parsed).option())
+                .contains(Optional.of("BASED ON ICEBERG polaris.bank"));
+        assertThat(this.parser.parse("CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA virtual USING POSTGRESQL AT r "
+                + "BASED ON POSTGRESQL SCHEMA old_bank")).map(parsed -> ((GatewayStatement.DeclareExclusive) parsed)
+                        .option()).contains(Optional.of("BASED ON POSTGRESQL SCHEMA old_bank"));
+        assertThat(this.parser.parse("drop exclusive replicable virtual schema bank"))
+                .contains(new GatewayStatement.EndExclusive("bank"));
     }
 
     // [utest -> dsn~buffered-asynchronous-writes~1]

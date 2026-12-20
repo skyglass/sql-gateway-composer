@@ -1,6 +1,8 @@
 package net.skycomposer.sgc.gateway.intake.internal.adapter.postgresql;
 
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import net.skycomposer.sgc.gateway.BufferedRegistrations;
 import net.skycomposer.sgc.gateway.intake.application.port.SchemaConfigurations;
+import net.skycomposer.sgc.gateway.intake.domain.DatabaseState;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaMode;
@@ -71,6 +74,34 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
                 (schema_name, changed_by, changed_at, mode_before, reference_before, mode_after, reference_after)
             SELECT schema_name, :endedBy, now(), mode, reference, NULL, NULL FROM ended
             """;
+
+    private static final String DECLARE_EXCLUSIVE = """
+            WITH declared AS (
+                INSERT INTO sgc.sgc_gateway_schema
+                    (schema_name, mode, reference, declared_by, declared_at, structure_version)
+                VALUES (:schema, 'EXCLUSIVE_REPLICABLE', :reference, :declaredBy, now(), 0)
+                ON CONFLICT (schema_name) DO NOTHING
+                RETURNING schema_name
+            ), databases AS (
+                INSERT INTO sgc.sgc_gateway_schema_database (schema_name, database, position, state, changed_at)
+                SELECT declared.schema_name, named.database, named.position, named.state, now()
+                FROM declared, unnest(string_to_array(:databases, chr(31)), string_to_array(:states, chr(31)))
+                    WITH ORDINALITY AS named(database, state, position)
+            )
+            INSERT INTO sgc.sgc_gateway_schema_audit
+                (schema_name, changed_by, changed_at, mode_before, reference_before, mode_after, reference_after)
+            SELECT schema_name, :declaredBy, now(), NULL, NULL, 'EXCLUSIVE_REPLICABLE', :reference FROM declared
+            """;
+    private static final String END_EXCLUSIVE = """
+            WITH ended AS (
+                DELETE FROM sgc.sgc_gateway_schema WHERE schema_name = :schema AND mode = 'EXCLUSIVE_REPLICABLE'
+                RETURNING schema_name, mode, reference
+            )
+            INSERT INTO sgc.sgc_gateway_schema_audit
+                (schema_name, changed_by, changed_at, mode_before, reference_before, mode_after, reference_after)
+            SELECT schema_name, :endedBy, now(), mode, reference, NULL, NULL FROM ended
+            """;
+    private static final String SEPARATOR = String.valueOf((char) 31);
 
     private static final String SCHEMA = "schema";
     private static final String MODE = "mode";
@@ -153,11 +184,50 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
 
     @Override
     public List<SchemaDeclaration> all() {
+        final Map<String, Map<String, DatabaseState>> databases = new HashMap<>();
+        this.jdbc.sql("SELECT schema_name, database, state FROM sgc.sgc_gateway_schema_database "
+                + "ORDER BY schema_name, position")
+                .query(row -> {
+                    databases.computeIfAbsent(row.getString("schema_name"), schema -> new LinkedHashMap<>())
+                            .put(row.getString("database"), DatabaseState.valueOf(row.getString("state")));
+                });
         return this.jdbc.sql("SELECT schema_name, mode, reference, declared_by, declared_at FROM sgc.sgc_gateway_schema "
                 + "ORDER BY schema_name")
                 .query((row, number) -> new SchemaDeclaration(new SchemaConfiguration(row.getString("schema_name"),
                         SchemaMode.valueOf(row.getString(MODE)), row.getString(REFERENCE)),
-                        row.getString("declared_by"), row.getTimestamp("declared_at").toInstant()))
+                        row.getString("declared_by"), row.getTimestamp("declared_at").toInstant(),
+                        databases.getOrDefault(row.getString("schema_name"), Map.of())))
                 .list();
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public boolean declareExclusive(final SchemaConfiguration configuration, final String declaredBy,
+            final Map<String, DatabaseState> databases) {
+        try {
+            return this.jdbc.sql(DECLARE_EXCLUSIVE).param(SCHEMA, configuration.schema())
+                    .param(REFERENCE, configuration.reference()).param("declaredBy", declaredBy)
+                    .param("databases", String.join(SEPARATOR, databases.keySet()))
+                    .param("states", String.join(SEPARATOR, databases.values().stream().map(Enum::name).toList()))
+                    .update() == 1;
+        } finally {
+            this.snapshot.changed();
+        }
+    }
+
+    @Override
+    public boolean endExclusive(final String schema, final String endedBy) {
+        try {
+            return this.jdbc.sql(END_EXCLUSIVE).param(SCHEMA, schema).param("endedBy", endedBy).update() == 1;
+        } finally {
+            this.snapshot.changed();
+        }
+    }
+
+    @Override
+    public void changeState(final String schema, final String database, final DatabaseState state) {
+        this.jdbc.sql("UPDATE sgc.sgc_gateway_schema_database SET state = :state, changed_at = now() "
+                + "WHERE schema_name = :schema AND database = :database")
+                .param("state", state.name()).param(SCHEMA, schema).param("database", database).update();
     }
 }

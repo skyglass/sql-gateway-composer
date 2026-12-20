@@ -34,6 +34,19 @@ Covers:
 Needs: dsn
 
 ### A Foreign Process Joins the Instance Group
+`thrt~a-login-that-may-act-as-the-apply-login-writes-an-exclusive-schema~1`
+
+A login that may take the role of a database's apply login, such as the DBA who created it with
+`createrole_self_grant`, can write an exclusive replicable virtual schema past the gateway's transaction log, and a DBA
+with `CREATEROLE` can give itself that right again at any time; no check of the gateway can keep it out (DB-18).
+
+Status: proposed
+
+Covers:
+- `constr~event-sourcing-integrity~1`
+
+Needs: dsn
+
 `thrt~a-foreign-process-joins-the-instance-group~1`
 
 The instances' Raft group orders the transaction logs and elects the leader that runs leader-only jobs; a process that
@@ -59,6 +72,7 @@ Needs: dsn
 |---|---|
 | `thrt~a-compromised-gateway-takes-the-secrets-it-holds~1` | ADR-206 `dsn~catalog-login-without-data-rights~1` (the catalog login reads structures, never a row), ADR-182 `dsn~gateway-holds-no-reusable-secret~1`, ADR-184 `dsn~hardened-isolated-gateway-instances~1` |
 | `thrt~a-compromised-gateway-misuses-live-sessions~1` | ADR-183 `dsn~database-bounds-client-sessions~1`, ADR-184 `dsn~hardened-isolated-gateway-instances~1` |
+| `thrt~a-login-that-may-act-as-the-apply-login-writes-an-exclusive-schema~1` | ADR-154 `dsn~exclusive-replicable-virtual-schemas~1`: the declaration refuses, and the readiness reports, every other login that may write the schema; a login that may act as the apply login is the operator's own trust, which the user guide names |
 | `thrt~a-foreign-process-joins-the-instance-group~1` | ADR-196 `dsn~raft-groups-coordinate-the-gateway~1`: mutual TLS between the peers with the installation's certificate, the peers listed in the configuration, the peers' port reachable only from the installation's instances |
 
 ## Residual Risk and Open Threats
@@ -67,5 +81,7 @@ Needs: dsn
 * Open: ADR-182 to ADR-184 are proposed; `hold-no-reusable-secret-at-the-gateway`,
   `let-the-database-bound-what-a-compromised-gateway-can-do`, and `harden-and-isolate-gateway-instances` own them
   (maintainer, 2026-12-10).
+* Residual: a login that may act as an apply login writes an exclusive replicable virtual schema unnoticed until the
+  change capture of `detect-direct-writes-by-the-mark-of-the-gateways-own-commits` sees the write.
 * Residual: while a session is open, a compromised instance reads its data and acts with its client's rights; only
   encryption by the client application itself, of values the gateway need not read, would hide them.

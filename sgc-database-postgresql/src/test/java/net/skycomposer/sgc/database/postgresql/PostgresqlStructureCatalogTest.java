@@ -63,6 +63,48 @@ class PostgresqlStructureCatalogTest {
     }
 
     @Test
+    void readsTheTablesTheirDefaultSequencesAndEachLoginsPrivilegesOfASchema() throws Exception {
+        final ProviderSession session = session(sql -> new StatementResult.Rows(rows(grantRows(sql))));
+        assertThat(this.catalog.grants(session, "bank")).contains(new net.skycomposer.sgc.database.spi.SchemaGrants(
+                "bank", List.of(new net.skycomposer.sgc.database.spi.SchemaGrants.Table("accounts", List.of("id",
+                        "owner"), true, Map.of("id", "bank.accounts_id_seq"))),
+                Map.of("teller", new net.skycomposer.sgc.database.spi.SchemaGrants.RoleGrants(Map.of("accounts",
+                        new net.skycomposer.sgc.database.spi.SchemaGrants.TablePrivileges(Set.of("id", "owner"),
+                                Set.of("owner"), Set.of(), true, false)), Set.of("bank.accounts_id_seq")),
+                        "auditor", new net.skycomposer.sgc.database.spi.SchemaGrants.RoleGrants(Map.of(), Set.of()))));
+        assertThat(this.catalog.grants(answering(Map.of()), "gone")).isEmpty();
+    }
+
+    private static List<List<Object>> grantRows(final String sql) {
+        if (sql.contains("relrowsecurity")) {
+            return List.of(List.of("accounts", "id", true, "bank.accounts_id_seq"),
+                    new ArrayList<>(java.util.Arrays.asList("accounts", "owner", true, null)));
+        }
+        if (sql.contains("has_column_privilege")) {
+            return List.of(List.of("teller", "accounts", "id", true, false, false, true, false),
+                    List.of("teller", "accounts", "owner", true, true, false, true, false));
+        }
+        if (sql.contains("SELECT DISTINCT r.rolname, sn.nspname")) {
+            return List.of(List.of("teller", "bank.accounts_id_seq"));
+        }
+        if (sql.contains("SELECT r.rolname FROM pg_catalog.pg_roles r JOIN")) {
+            return List.of(List.of("teller"), List.of("auditor"));
+        }
+        return sql.contains("pg_namespace WHERE") ? List.of(List.of(1)) : List.of();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void readsWhetherTheDeclarerMayDeclareASchemaHowManyRelationsItHoldsAndItsOtherWriters() throws Exception {
+        final ProviderSession session = answering(Map.of("nspowner", List.of(List.of(true)), "count(*)",
+                List.of(List.of(2L)), "WITH s AS", List.of(List.of("teller"), List.of("auditor"))));
+        assertThat(this.catalog.writers(session, "bank", "dana", "sgc_apply")).contains(
+                new net.skycomposer.sgc.database.spi.StructureCatalog.SchemaWriters(true, 2, Set.of("auditor",
+                        "teller")));
+        assertThat(this.catalog.writers(answering(Map.of()), "gone", "dana", "sgc_apply")).isEmpty();
+    }
+
+    @Test
     void delegatesTheLiteralRulesToThePlugin() {
         assertThat(this.catalog.literalRefusal(new ColumnType("pg_catalog", "int4", TypeCategory.NUMERIC,
                 OptionalInt.empty()), "eleven")).contains("22P02");

@@ -72,10 +72,10 @@ cancels it; the rules live in the entity (ADR-19).
 | GatewayAnswer | `net.skycomposer.sgc.database.spi.GatewayAnswer` | IMPLEMENTED | completed, rows, refused |
 | ClientSessionAccess | `net.skycomposer.sgc.database.spi.ClientSessionAccess` | IMPLEMENTED | facts |
 | SchemaMode | `net.skycomposer.sgc.gateway.intake.domain.SchemaMode` | IMPLEMENTED | PASS_THROUGH, BUFFERED, REPLICABLE, EXCLUSIVE_REPLICABLE |
-| DatabaseInspection | `net.skycomposer.sgc.gateway.intake.domain.DatabaseInspection` | PLANNED | database, answered, schema held, declarer may declare, tables, other writers, capture problems |
-| DatabaseState | `net.skycomposer.sgc.gateway.intake.domain.DatabaseState` | PLANNED | READY, UNREACHABLE, DEVIATING |
-| ExclusiveDeclaration | `net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration` | PLANNED | declared (states per database, warnings), refused |
-| ExclusiveSchemaDeclarer | `net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase` | PLANNED | declare, end, check readiness |
+| DatabaseInspection | `net.skycomposer.sgc.gateway.intake.domain.DatabaseInspection` | IMPLEMENTED | database, answered, schema held, declarer may declare, tables, other writers, capture problems |
+| DatabaseState | `net.skycomposer.sgc.gateway.intake.domain.DatabaseState` | IMPLEMENTED | READY, UNREACHABLE, DEVIATING |
+| ExclusiveDeclaration | `net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration` | IMPLEMENTED | declared (states per database, warnings), refused |
+| ExclusiveSchemaDeclarer | `net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase` | IMPLEMENTED | declare, end, check readiness |
 | ProtocolSessions | `net.skycomposer.sgc.gateway.intake.domain.ProtocolSessions` | IMPLEMENTED | open sessions and drain start, held by the keeper |
 | ProtocolSessionKeeper | `net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase` | IMPLEMENTED | lease, drain, end due, resume |
 | NeutralProtocolAdmission | `net.skycomposer.sgc.gateway.intake.domain.NeutralProtocolAdmission` | IMPLEMENTED | allowed origins and served protocol versions |

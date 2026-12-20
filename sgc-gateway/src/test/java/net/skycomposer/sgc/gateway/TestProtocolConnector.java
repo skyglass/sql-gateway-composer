@@ -26,6 +26,10 @@ import net.skycomposer.sgc.testsupport.TestCertificateAuthority;
 public final class TestProtocolConnector {
     /** The database of the default reference {@code reference}. */
     public static final String DEFAULT_REFERENCE_DATABASE = "postgres";
+    /** The subscriber of reference {@code rewind-bank}, with the same logins, on a database of its own. */
+    public static final String SUBSCRIBER = "rewind-bank-copy";
+    /** The subscriber's database on the shared container. */
+    public static final String SUBSCRIBER_DATABASE = "rewind_bank_copy";
 
     private static final Path BUILD = Path.of("target").toAbsolutePath();
     private static final int PORT = freePort();
@@ -120,6 +124,14 @@ public final class TestProtocolConnector {
         registry.add("sgc.gateway.references.rewind-bank.catalog-user", () -> CATALOG_USER);
         registry.add("sgc.gateway.references.rewind-bank.catalog-password", () -> "file:" + ownerOnly(
                 "catalog.password", CATALOG_PASSWORD));
+        registry.add("sgc.gateway.references." + SUBSCRIBER + ".url",
+                () -> "postgresql://localhost:" + mapped + "/" + SUBSCRIBER_DATABASE);
+        registry.add("sgc.gateway.references." + SUBSCRIBER + ".apply-user", () -> APPLY_USER);
+        registry.add("sgc.gateway.references." + SUBSCRIBER + ".apply-password", () -> "file:" + ownerOnly(
+                "apply.password", APPLY_PASSWORD));
+        registry.add("sgc.gateway.references." + SUBSCRIBER + ".catalog-user", () -> CATALOG_USER);
+        registry.add("sgc.gateway.references." + SUBSCRIBER + ".catalog-password", () -> "file:" + ownerOnly(
+                "catalog.password", CATALOG_PASSWORD));
         registry.add("sgc.gateway.references.reference.url",
                 () -> "postgresql://localhost:" + mapped + "/" + DEFAULT_REFERENCE_DATABASE);
         registry.add("sgc.gateway.references.unverified.url",
@@ -168,6 +180,7 @@ public final class TestProtocolConnector {
                 return;
             }
             try {
+                SharedTestDatabase.createDatabase(SUBSCRIBER_DATABASE);
                 SharedTestDatabase.applySetup("catalog-login", java.util.Map.of("ROLE", CATALOG_USER, "PASSWORD",
                         CATALOG_PASSWORD));
             } catch (final java.sql.SQLException exception) {
