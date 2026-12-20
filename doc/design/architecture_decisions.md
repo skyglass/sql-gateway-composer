@@ -828,7 +828,7 @@ the gateway is a TLS client with `verify-full`: it checks the database's certifi
 host name, with the CA certificate from `sgc.gateway.protocol.upstream-trust`, also a secret reference, which is not
 secret but is kept from tampering and rotates the same way. A database whose certificate does not match is refused
 with an error code and a mitigation, and readiness names the database. The gateway logs in with each client's own
-login (ADR-58) and presents no client certificate of its own; client certificates for its synchronization user wait
+login (ADR-58) and presents no client certificate of its own; client certificates for its apply login wait
 until a database requires them.
 
 **The gateway's own certificate by default (maintainer, 2026-12-10, ADR-182):** the key store in
@@ -983,7 +983,7 @@ virtual schema, maintainer, 2026-12-14): the DBA creates the schema with its rol
 names before it is declared. A schema that does not exist there gets the same refusal as a missing privilege,
 PostgreSQL's SQLSTATE `42501` with one error code and a mitigation that says to ask the DBA, so a client cannot probe
 which schemas exist; an existing schema is validated against the requirements of its kind (for example the grants of
-the gateway's apply or synchronization login, an empty schema where the kind starts empty) and only then registered,
+the gateway's apply login, an empty schema where the kind starts empty) and only then registered,
 and the client gets a success answer. `DROP` removes only the registration and what the gateway itself created; the
 schema stays for the DBA (maintainer, 2026-12-14: "schema, roles and permissions must be set by dba", after the
 reference project; `remove-pass-through-declarations-and-require-an-existing-schema`). A declaration names the session's own reference and runs outside a transaction
@@ -2890,7 +2890,9 @@ follow a transaction log that only the gateway writes (maintainer, 2026-12-07):
 * **Writes only through the gateway, log first.** Every write of a client is committed to the schema's transaction log
   (ADR-156) with its idempotency key (ADR-117) and its checksum chained to the previous entry (ADR-80); that commit is
   the transaction's commit. The reference and every subscriber then apply the entries in log order, exactly once. In each
-  database only the gateway's synchronization user may write the schema; a deviation turns readiness down.
+  database only the gateway's apply login may write the schema; a deviation turns readiness down. A subscriber is a
+  configured reference with its own apply and catalog login, and each database of the schema has its own state
+  (maintainer, 2026-12-20, gap review of GH-104).
 * **Authorization.** The client's own login reaches PostgreSQL (ADR-145); the credentials of the source catalog and of
   the log's storage are secret references read from Vault (ADR-137).
 

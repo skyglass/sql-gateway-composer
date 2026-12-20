@@ -20,6 +20,10 @@ them caused by that pull request (maintainer, 2026-12-11: "confirm all", a backl
   or leave them out of the suite with the reason, instead of skipping them inside it.
 * **The database image's `initdb` notice**, echoed by Testcontainers' Docker client at debug level, stays out of the
   test log: the Docker client's wire logger logs at info level in the tests.
+* **A gateway started by a test retries once on new ports** when a port it was given was taken between the choice of a
+  free port and the bind (`GatewayProcess`, which picks its ports first): the start says so in the instance's own
+  log, and a second failure fails the test with that log's path. Prove it by holding the first port the test picks
+  before the gateway starts (maintainer, 2026-12-20: "confirm all", from another project's handoff).
 * **Security:** none.
 
 ## Dependencies
@@ -34,12 +38,14 @@ None: a change to the build only.
 
 * `scripts/local-ci.sh --affected` with every integration test reports 0 warning lines in `verify`.
 * Each of the four gateway warnings is asserted by the test that provokes it.
+* A gateway start whose port is taken before the bind succeeds on new ports, and its log says so.
 
 ## Tasks
 
 - [ ] Capture and assert the four warnings in their tests.
 - [ ] Leave the isolation fixtures out of the ordinary Failsafe run by their tag.
 - [ ] Set the level of the Docker client's wire logger in the tests' logging configuration.
+- [ ] Retry a gateway start once on new ports in `GatewayProcess`, proven with a held port.
 - [ ] Run `scripts/local-ci.sh --affected` and record the warning count.
 
 ## Trace Targets
