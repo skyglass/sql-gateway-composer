@@ -156,13 +156,28 @@ public final class TestProtocolConnector {
                         APPLY_PASSWORD));
                 SharedTestDatabase.applySetup("apply-schema", java.util.Map.of("ROLE", APPLY_USER, "APPLY_SCHEMA",
                         APPLY_USER));
+                created();
+                SharedTestDatabase.applySetup(SUBSCRIBER_DATABASE, "apply-schema", java.util.Map.of("ROLE",
+                        APPLY_USER, "APPLY_SCHEMA", APPLY_USER));
                 SharedTestDatabase.applySetup("long-read-results", java.util.Map.of("ROLE", APPLY_USER,
                         "RESULTS_SCHEMA", RESULTS_SCHEMA));
             } catch (final java.sql.SQLException exception) {
                 throw new IllegalStateException(exception);
             }
             applyCreated = true;
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> dropRole(APPLY_USER)));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                dropOwnedIn(SUBSCRIBER_DATABASE, APPLY_USER);
+                dropRole(APPLY_USER);
+            }));
+        }
+
+        private static void dropOwnedIn(final String database, final String role) {
+            try (java.sql.Connection dba = SharedTestDatabase.asDba(database);
+                    java.sql.Statement statement = dba.createStatement()) {
+                statement.execute("DROP OWNED BY " + role);
+            } catch (final java.sql.SQLException _) {
+                // the shared container or the database may be gone already
+            }
         }
 
         private static void dropRole(final String role) {

@@ -161,4 +161,18 @@ class IntakeBatchTest {
         assertThat(resent.digest()).isEqualTo(first.digest());
         assertThat(changed.digest()).isNotEqualTo(first.digest());
     }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void keepsWhetherTheClientWaitsForTheOutcome() {
+        final AsynchronousTransaction plain = transaction("transfers", null);
+        final AsynchronousTransaction waited = new AsynchronousTransaction(plain.reference(), plain.schema(),
+                plain.writes(), plain.idempotencyKey(), plain.searchPath(), plain.role(), Optional.empty(),
+                Optional.of(java.time.Instant.parse("2026-12-22T12:00:30Z")), true);
+        final IntakeBatch batch = new IntakeBatch("intake/gw-1/1/4", List.of(new IntakeBatch.Logged("t-1", waited),
+                new IntakeBatch.Logged("t-2", plain)));
+
+        assertThat(IntakeBatch.readContent(batch.objectKey(), batch.content()).transactions())
+                .extracting(logged -> logged.transaction().answered()).containsExactly(true, false);
+    }
 }

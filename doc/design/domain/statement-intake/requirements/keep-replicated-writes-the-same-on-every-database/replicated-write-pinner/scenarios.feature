@@ -58,14 +58,14 @@ Feature: replicated-write-pinner
       | INSERT INTO bank.transfers (id, number) VALUES (gen_random_uuid(), nextval('bank.transfer_numbers')) | 0A000 | E-PG-21   |
       | INSERT INTO bank.transfers (id, booked_by) SELECT id, name FROM public.tellers               | 0A000 | E-SGC-164 |
 
-  @id:scn~statement-intake.replicated-write-pinner-lets-a-pinnable-write-wait-for-the-log~1
+  @id:scn~statement-intake.replicated-write-pinner-keeps-a-pinnable-write-the-same-on-every-database~1
   # Covers: req~keep-replicated-writes-the-same-on-every-database~1
   # Covers: uc~statement-intake.replicated-write-pinner~1
   # Needs: at
-  Scenario: A write the gateway can keep the same still waits for the transaction log
-    When teller writes "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 10, now())"
-    Then the statement is refused with the error code that says the schema's transaction log is not written yet
-    And nothing was run on either database
+  Scenario: A write the gateway can keep the same has the same values on every database
+    When teller writes "INSERT INTO bank.transfers (id, amount, booked_at, booked_by) VALUES (gen_random_uuid(), 10, now(), current_user)"
+    Then teller is answered with 1 changed row
+    And "rewind-bank" and "rewind-bank-copy" hold the same row, with the same id, booked_at, and booked_by "teller"
 
   @id:scn~statement-intake.replicated-write-pinner-refuses-a-preview-the-write-would-not-pass~1
   # Covers: req~keep-replicated-writes-the-same-on-every-database~1

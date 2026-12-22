@@ -562,4 +562,26 @@ class BufferedWriteLogPositionsTest {
         assertThat(restored.committedAfter("rewind-bank", "bank", 4, 10))
                 .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_003L);
     }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void completesAWaitForAnOutcomeOnceTheInstanceGroupRecordsIt() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final java.util.concurrent.CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome>
+                waiting = positions.outcomeRecorded("rewind-bank", "bank", 1);
+        final java.util.concurrent.CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome>
+                given = positions.outcomeRecorded("rewind-bank", "bank", 2);
+        given.cancel(false);
+        assertThat(waiting).isNotDone();
+
+        positions.applied("rewind-bank", "bank", 0, 0, List.of(new net.skycomposer.sgc.database.spi.LogApplier
+                .TransactionOutcome(1, "t-1", Optional.empty(), List.of(1L), Optional.empty()),
+                new net.skycomposer.sgc.database.spi.LogApplier.TransactionOutcome(2, "t-2", Optional.empty(),
+                        List.of(), Optional.of("23505"))));
+
+        assertThat(waiting).isCompletedWithValue(new net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome(
+                List.of(1L), Optional.empty()));
+        assertThat(positions.outcomeRecorded("rewind-bank", "bank", 2)).isCompletedWithValue(
+                new net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome(List.of(), Optional.of("23505")));
+    }
 }

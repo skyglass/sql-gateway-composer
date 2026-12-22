@@ -41,6 +41,33 @@ public interface AsynchronousWrites {
     boolean awaitApplied(String reference, String schema, long position, Duration timeout);
 
     /**
+     * Waits for the outcome the apply records of a transaction whose client waits for it, also when another instance
+     * applies it (ADR-154). The wait holds no connection.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the transaction's position in its schema's log
+     * @param timeout   how long to wait at most
+     * @return its outcome; empty when none arrived within the timeout
+     */
+    Optional<Outcome> awaitOutcome(String reference, String schema, long position, Duration timeout);
+
+    /**
+     * What the apply recorded of a transaction: the row count of each statement, or the SQLSTATE that discarded it;
+     * never the database's message, which may hold values.
+     *
+     * @param rowCounts the row count of each statement, in order; empty when it was discarded
+     * @param sqlState  the SQLSTATE that discarded it, empty when it was applied
+     */
+    record Outcome(List<Long> rowCounts, Optional<String> sqlState) {
+        /** Copies the row counts. */
+        public Outcome {
+            rowCounts = List.copyOf(rowCounts);
+            Objects.requireNonNull(sqlState, "sqlState must not be null");
+        }
+    }
+
+    /**
      * The answer to an asynchronous transaction.
      *
      * @param answer        the client's answer
@@ -106,9 +133,30 @@ public interface AsynchronousWrites {
      * @param role           the role the session runs as, part of what makes a resend the same transaction
      * @param producer       the producer that names it in its sequence; empty for none
      * @param deadline       how long after its acceptance it may still be applied; empty for no deadline
+     * @param answered       whether its client waits for its outcome, which then answers a failure, so the apply keeps
+     *                       no dead letter of it
      */
     record AsynchronousTransaction(String reference, String schema, List<Write> writes, Optional<String> idempotencyKey,
-            SessionSearchPath searchPath, String role, Optional<Producer> producer, Optional<Duration> deadline) {
+            SessionSearchPath searchPath, String role, Optional<Producer> producer, Optional<Duration> deadline,
+            boolean answered) {
+        /**
+         * A transaction whose client does not wait for its outcome.
+         *
+         * @param reference      the reference its schema belongs to
+         * @param schema         the buffered schema it writes
+         * @param writes         its writes, in order
+         * @param idempotencyKey the client's idempotency key; empty for none
+         * @param searchPath     the session's search path at intake
+         * @param role           the role the session runs as
+         * @param producer       the producer that names it in its sequence; empty for none
+         * @param deadline       how long after its acceptance it may still be applied; empty for no deadline
+         */
+        public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+                final Optional<String> idempotencyKey, final SessionSearchPath searchPath, final String role,
+                final Optional<Producer> producer, final Optional<Duration> deadline) {
+            this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, false);
+        }
+
         /**
          * A transaction without a producer and a deadline.
          *

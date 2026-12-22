@@ -29,7 +29,7 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
  *                     transaction its acceptance time; 0 in metadata written before acceptance times were kept
  */
 record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt) {
-    private static final int CONTENT_FORMAT = 3;
+    private static final int CONTENT_FORMAT = 4;
     private static final int DIGEST_BYTES = 64;
     private static final int METADATA_FORMAT = 5;
 
@@ -148,6 +148,7 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 if (transaction.deadline().isPresent()) {
                     out.writeLong(transaction.deadline().get().toEpochMilli());
                 }
+                out.writeBoolean(transaction.answered());
             }
         });
     }
@@ -200,8 +201,9 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 final List<AsynchronousTransaction.Write> writes = readWrites(in, format);
                 final Optional<java.time.Instant> deadline = format >= 2 && in.readBoolean()
                         ? Optional.of(java.time.Instant.ofEpochMilli(in.readLong())) : Optional.empty();
+                final boolean answered = format >= 4 && in.readBoolean();
                 transactions.add(new Logged(transactionId, new AsynchronousTransaction(reference, schema, writes, key,
-                        searchPath, role, Optional.empty(), deadline)));
+                        searchPath, role, Optional.empty(), deadline, answered)));
             }
             return new IntakeBatch(objectKey, transactions);
         });

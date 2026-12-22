@@ -2,12 +2,21 @@
 
 An exclusive replicable virtual schema holds the same rows on every database it is declared on (ADR-154). So the
 gateway decides, once and when it accepts a write, every value that would differ per database, and refuses a write it
-cannot keep the same (ADR-214). A write marked `/* sgc: async */` goes into the schema's transaction log and is
-answered once the log holds it; the gateway then applies the log to every database of the schema, each at its own
-pace, so a database that was down catches up when it is back. Until the gateway answers a write from its outcome
-(`commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`), a write without the marker, and a structure
-change, are still refused with `E-SGC-20`, and an asynchronous write with a `deadline` with `E-SGC-168` (`0A000`),
-since each database would decide the deadline at its own apply; a preview already shows how the gateway takes a
+cannot keep the same (ADR-214). Every write goes into the schema's transaction log first. The gateway applies the log
+to the reference database, and then to every other database of the schema, each at its own pace; the other databases
+repeat what the reference decided, so a database that was down catches up when it is back and keeps the same rows.
+
+## How a write is answered
+
+| You send | You get |
+|---|---|
+| a write, as you would to PostgreSQL | the answer once the reference applied it: `INSERT 0 1`, or PostgreSQL's SQLSTATE with `E-SGC-170`, which names the transaction and no value, and no database keeps its rows |
+| a write marked `/* sgc: async */` | the answer once the log holds it, with the transaction's ID; ask for its outcome by that ID |
+| a write whose outcome is not there by its deadline and one more apply run | `40003` with `E-SGC-169`, which names the transaction: it may still be applied, so ask for its outcome before you send it again, or send it with an idempotency key |
+
+A write may be applied until `sgc.gateway.journal.synchronous-timeout` (30 s, at most 10 min) after the gateway took it,
+or until the `deadline` of an asynchronous write; past it, it is discarded on every database. A write inside
+`BEGIN ... COMMIT` and a structure change are still refused with `E-SGC-20`; a preview shows how the gateway takes a
 write.
 
 ## Who may write

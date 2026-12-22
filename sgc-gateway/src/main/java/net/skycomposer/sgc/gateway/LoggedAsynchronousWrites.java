@@ -93,9 +93,26 @@ public interface LoggedAsynchronousWrites {
      * @param searchPath     the session's {@code search_path} at intake
      * @param writes         its writes, in order
      * @param deadline       the moment after which it must not be applied; empty for none
+     * @param answered       whether its client waits for its outcome, which then answers a failure
      */
     record Logged(long position, String transactionId, Optional<String> idempotencyKey, String searchPath,
-            List<LogApplier.Write> writes, Optional<java.time.Instant> deadline) {
+            List<LogApplier.Write> writes, Optional<java.time.Instant> deadline, boolean answered) {
+        /**
+         * A transaction whose client does not wait for its outcome.
+         *
+         * @param position       its position in its schema's log
+         * @param transactionId  its ID
+         * @param idempotencyKey the client's key, empty for none
+         * @param searchPath     the session's {@code search_path} at intake
+         * @param writes         its writes, in order
+         * @param deadline       the moment after which it must not be applied; empty for none
+         */
+        public Logged(final long position, final String transactionId, final Optional<String> idempotencyKey,
+                final String searchPath, final List<LogApplier.Write> writes,
+                final Optional<java.time.Instant> deadline) {
+            this(position, transactionId, idempotencyKey, searchPath, writes, deadline, false);
+        }
+
         /**
          * A transaction without a deadline.
          *

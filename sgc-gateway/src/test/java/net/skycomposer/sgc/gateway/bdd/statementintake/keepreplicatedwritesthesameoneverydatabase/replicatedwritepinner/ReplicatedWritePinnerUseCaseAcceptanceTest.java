@@ -131,7 +131,7 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     // [at -> scn~statement-intake.replicated-write-pinner-gives-every-clock-of-a-transaction-one-instant~1]
     // [at -> scn~statement-intake.replicated-write-pinner-pins-the-sessions-values-and-settings~1]
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-what-it-cannot-keep-the-same~1]
-    // [at -> scn~statement-intake.replicated-write-pinner-lets-a-pinnable-write-wait-for-the-log~1]
+    // [at -> scn~statement-intake.replicated-write-pinner-keeps-a-pinnable-write-the-same-on-every-database~1]
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-a-preview-the-write-would-not-pass~1]
     @When("{word} writes {string}")
     public void writes(final String who, final String sql) {
@@ -210,11 +210,22 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
                 .contains("gateway version"));
     }
 
-    @Then("the statement is refused with the error code that says the schema's transaction log is not written yet")
-    public void theWriteWaitsForTheLog() {
-        assertThat((Throwable) this.answer.error).isNotNull();
-        assertThat(this.answer.error.getMessage()).contains("E-SGC-20:")
-                .contains("commit-writes-to-the-transaction-log-and-apply-them-to-postgresql");
+    @Then("teller is answered with {int} changed row")
+    public void tellerIsAnswered(final int rows) {
+        assertThat((Throwable) this.answer.error).isNull();
+        assertThat(this.answer.updateCount).isEqualTo(rows);
+    }
+
+    @Then("{string} and {string} hold the same row, with the same id, booked_at, and booked_by {string}")
+    public void bothHoldTheSameRow(final String reference, final String subscriber, final String bookedBy) {
+        assertThat(List.of(reference, subscriber)).containsExactly(REFERENCE, SUBSCRIBER);
+        final String row = "SELECT id || ' ' || booked_at || ' ' || booked_by FROM " + TABLE;
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                .pollInterval(java.time.Duration.ofMillis(100)).untilAsserted(() -> {
+                    final String onReference = asOwner(REFERENCE, row);
+                    assertThat(onReference).isNotNull().endsWith(" " + bookedBy);
+                    assertThat(asOwner(SUBSCRIBER, row)).isEqualTo(onReference);
+                });
     }
 
     @Then("{word}'s write {string} is refused the same way")
@@ -248,7 +259,9 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     private Answer run(final String who, final String sql) {
         final Answer ran = new Answer();
         try (Connection session = login(who); Statement statement = session.createStatement()) {
-            if (statement.execute(sql)) {
+            if (!statement.execute(sql)) {
+                ran.updateCount = statement.getUpdateCount();
+            } else {
                 try (ResultSet result = statement.getResultSet()) {
                     while (result.next()) {
                         final Map<String, String> row = new HashMap<>();
@@ -319,5 +332,6 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     private static final class Answer {
         private final List<Map<String, String>> rows = new ArrayList<>();
         private SQLException error;
+        private int updateCount = -1;
     }
 }

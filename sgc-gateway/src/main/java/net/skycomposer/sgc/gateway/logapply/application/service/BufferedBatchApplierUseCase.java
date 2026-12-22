@@ -159,7 +159,7 @@ public class BufferedBatchApplierUseCase {
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     public Run applyAll() {
         final Map<String, List<String>> exclusive = this.exclusives.databases();
-        final Map<String, List<SchemaLog>> behind = new TreeMap<>();
+        final Map<String, List<SchemaLog>> behind = new TreeMap<>(referencesFirst(exclusive));
         for (final SchemaLog schemaLog : this.log.logs()) {
             if (schemaLog.lastPosition() > 0) {
                 databasesOf(schemaLog, exclusive).forEach(database -> behind
@@ -180,6 +180,17 @@ public class BufferedBatchApplierUseCase {
             endRegistrations(tally);
         }
         return new Run(tally.applied, tally.deadLetters, tally.conflicts, tally.fenced, tally.failed, tally.ended);
+    }
+
+    /**
+     * @return the order of the databases: the reference of an exclusive replicable virtual schema before the other
+     *         databases, which follow the outcomes the reference recorded
+     */
+    private static java.util.Comparator<String> referencesFirst(final Map<String, List<String>> exclusive) {
+        final java.util.Set<String> references = exclusive.values().stream().map(List::getFirst)
+                .collect(java.util.stream.Collectors.toSet());
+        return java.util.Comparator.<String, Boolean>comparing(database -> !references.contains(database))
+                .thenComparing(java.util.Comparator.naturalOrder());
     }
 
     /**
@@ -300,9 +311,12 @@ public class BufferedBatchApplierUseCase {
     private void applySchema(final LogApplier.ApplySession session, final String database,
             final SchemaLog schemaLog, final boolean exclusive, final Tally tally) throws ProviderException {
         long position = session.position(schemaLog.schema());
+        final boolean follows = exclusive && !database.equals(schemaLog.reference());
+        final Map<Long, LogApplier.TransactionOutcome> decided = follows ? referenceOutcomes(schemaLog, tally) : Map.of();
         for (int batches = 0; position < schemaLog.lastPosition() && batches < MAX_BATCHES_PER_RUN; ++batches) {
-            final List<Logged> unapplied = this.log.after(schemaLog.reference(), schemaLog.schema(), position,
-                    this.limits.maxTransactions());
+            final List<Logged> unapplied = follows ? decidedPrefix(this.log.after(schemaLog.reference(),
+                    schemaLog.schema(), position, this.limits.maxTransactions()), decided)
+                    : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
             if (unapplied.isEmpty()) {
                 break;
             }
@@ -310,7 +324,10 @@ public class BufferedBatchApplierUseCase {
             final long started = System.nanoTime();
             final java.time.Instant now = this.clock.instant();
             final LogApplier.BatchApplied applied = session.apply(new LogApplier.Batch(schemaLog.schema(),
-                    this.term.getAsLong(), batch.members().stream().map(logged -> member(logged, now)).toList()));
+                    this.term.getAsLong(), batch.members().stream()
+                            .map(logged -> follows ? following(logged, decided.get(logged.position()))
+                                    : member(logged, now))
+                            .toList()));
             this.metrics.batch(database, schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
             count(database, schemaLog, batch, applied, tally);
             if (applied.position() > position && !exclusive) {
@@ -354,12 +371,15 @@ public class BufferedBatchApplierUseCase {
                     warnUnchanged(schemaLog, batch, member);
                 }
             } else if (member.outcome() == LogApplier.Outcome.DEAD_LETTER) {
+                final Optional<Logged> logged = batch.members().stream()
+                        .filter(each -> each.position() == member.position()).findFirst();
+                if (!database.equals(schemaLog.reference()) || logged.map(Logged::answered).orElse(false)) {
+                    // a follower repeats the reference's decision, and a waiting client was answered with the failure
+                    continue;
+                }
                 tally.deadLetters++;
-                final String transactionId = batch.members().stream()
-                        .filter(logged -> logged.position() == member.position()).findFirst()
-                        .map(Logged::transactionId).orElse("");
                 final BufferedDeadLetter deadLetter = new BufferedDeadLetter(database, schemaLog.schema(),
-                        member.position(), transactionId, member.sqlState().orElse(""));
+                        member.position(), logged.map(Logged::transactionId).orElse(""), member.sqlState().orElse(""));
                 LOGGER.log(System.Logger.Level.WARNING, deadLetter::warning);
                 this.announcements.announce(deadLetter);
             }
@@ -375,6 +395,43 @@ public class BufferedBatchApplierUseCase {
         UnchangedWrite.of(schemaLog.schema(), logged.map(Logged::transactionId).orElse(""),
                 logged.flatMap(Logged::idempotencyKey), true, member.rowCounts())
                 .ifPresent(unchanged -> LOGGER.log(System.Logger.Level.WARNING, unchanged::warning));
+    }
+
+    /**
+     * @return what the reference of an exclusive schema recorded of the log's transactions, by position: from this run
+     *         and from the instance group
+     */
+    private Map<Long, LogApplier.TransactionOutcome> referenceOutcomes(final SchemaLog schemaLog, final Tally tally) {
+        final Map<Long, LogApplier.TransactionOutcome> decided = new java.util.HashMap<>();
+        this.log.outcomes(schemaLog.reference(), schemaLog.schema())
+                .forEach(outcome -> decided.put(outcome.position(), outcome));
+        tally.outcomes.getOrDefault(schemaLog, List.of()).forEach(outcome -> decided.put(outcome.position(), outcome));
+        return decided;
+    }
+
+    /** @return the transactions up to the first one whose outcome on the reference is not known yet */
+    static List<Logged> decidedPrefix(final List<Logged> unapplied,
+            final Map<Long, LogApplier.TransactionOutcome> decided) {
+        final List<Logged> prefix = new ArrayList<>();
+        for (final Logged logged : unapplied) {
+            if (!decided.containsKey(logged.position())) {
+                break;
+            }
+            prefix.add(logged);
+        }
+        return prefix;
+    }
+
+    /**
+     * A transaction on a database that follows the reference of its exclusive schema: applied when the reference
+     * applied it, whatever its deadline, and discarded when the reference discarded it, so every database keeps the
+     * same rows (ADR-154).
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    static LogApplier.Member following(final Logged logged, final LogApplier.TransactionOutcome outcome) {
+        return new LogApplier.Member(logged.position(), logged.transactionId(), logged.idempotencyKey(),
+                logged.searchPath(), logged.writes(), outcome.sqlState().map(sqlState -> new LogApplier.DeadLetter(
+                        sqlState, "discarded, as the reference database discarded it")));
     }
 
     private static LogApplier.Member member(final Logged logged, final java.time.Instant started) {

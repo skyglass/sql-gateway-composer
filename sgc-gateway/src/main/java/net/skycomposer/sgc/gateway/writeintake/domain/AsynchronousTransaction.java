@@ -30,11 +30,31 @@ import net.skycomposer.sgc.database.spi.SlotKind;
  * @param role           the session's role at intake, for the audit and the digest; the apply login acts for no one
  * @param producer       the producer that names it in its sequence ({@code dom~producer-sessions~1}); empty for none
  * @param deadline       the moment after which it must not be applied ({@code dom~write-deadline~1}); empty for none
+ * @param answered       whether its client waits for its outcome, which then answers a failure, so the apply keeps no
+ *                       dead letter of it
  */
 @ValueObject
 public record AsynchronousTransaction(String reference, String schema, List<Write> writes,
         Optional<String> idempotencyKey, String searchPath, String role, Optional<ProducerMark> producer,
-        Optional<java.time.Instant> deadline) {
+        Optional<java.time.Instant> deadline, boolean answered) {
+
+    /**
+     * A transaction whose client does not wait for its outcome.
+     *
+     * @param reference      the reference its schema belongs to
+     * @param schema         the buffered schema it writes
+     * @param writes         its writes, in order, at least one
+     * @param idempotencyKey the client's idempotency key; empty for none
+     * @param searchPath     the session's {@code search_path} at intake
+     * @param role           the session's role at intake
+     * @param producer       the producer that names it in its sequence; empty for none
+     * @param deadline       the moment after which it must not be applied; empty for none
+     */
+    public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+            final Optional<String> idempotencyKey, final String searchPath, final String role,
+            final Optional<ProducerMark> producer, final Optional<java.time.Instant> deadline) {
+        this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, false);
+    }
 
     /**
      * A transaction without a producer and a deadline.

@@ -63,6 +63,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private final Map<String, Integer> unapplied = new HashMap<>();
     private final LinkedHashMap<String, Long> released = new LinkedHashMap<>();
     private final Map<LogId, NavigableMap<Long, List<CompletableFuture<Void>>>> appliedWaits = new HashMap<>();
+    private final Map<OutcomeId, List<CompletableFuture<RecordedOutcome>>> outcomeWaits = new HashMap<>();
     private long clock;
     /** The last acceptance time the group gave a transaction, in epoch microseconds; it never goes backwards. */
     private long lastAccepted;
@@ -389,6 +390,45 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         if (this.outcomes.putIfAbsent(id, outcome) == null && this.outcomes.size() > LoggedAsynchronousWrites
                 .KEPT_OUTCOMES) {
             this.outcomes.remove(this.outcomes.keySet().iterator().next());
+        }
+        final List<CompletableFuture<RecordedOutcome>> waiting = this.outcomeWaits.remove(id);
+        if (waiting != null) {
+            final RecordedOutcome recorded = new RecordedOutcome(outcome.rowCounts(), outcome.sqlState());
+            waiting.forEach(wait -> wait.complete(recorded));
+        }
+    }
+
+    /**
+     * Waits for the outcome the apply records of a transaction, which the instance group tells every peer as soon as
+     * the reference committed it, so a client is answered from it on any instance (ADR-154).
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the transaction's position
+     * @return completes with the transaction's outcome; a caller that stops waiting cancels it, and the log forgets it
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized CompletableFuture<RecordedOutcome> outcomeRecorded(final String reference, final String schema,
+            final long position) {
+        final Optional<RecordedOutcome> known = outcome(reference, schema, position);
+        if (known.isPresent()) {
+            return CompletableFuture.completedFuture(known.get());
+        }
+        final OutcomeId id = new OutcomeId(new LogId(reference, schema), position);
+        final CompletableFuture<RecordedOutcome> recorded = new CompletableFuture<>();
+        this.outcomeWaits.computeIfAbsent(id, key -> new ArrayList<>()).add(recorded);
+        recorded.whenComplete((done, failure) -> {
+            if (recorded.isCancelled()) {
+                forgetOutcomeWait(id, recorded);
+            }
+        });
+        return recorded;
+    }
+
+    private synchronized void forgetOutcomeWait(final OutcomeId id, final CompletableFuture<RecordedOutcome> wait) {
+        final List<CompletableFuture<RecordedOutcome>> waiting = this.outcomeWaits.get(id);
+        if (waiting != null && waiting.remove(wait) && waiting.isEmpty()) {
+            this.outcomeWaits.remove(id);
         }
     }
 

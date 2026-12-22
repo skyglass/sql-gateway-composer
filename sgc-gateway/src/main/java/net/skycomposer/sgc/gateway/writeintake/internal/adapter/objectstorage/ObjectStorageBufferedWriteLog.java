@@ -146,6 +146,12 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
         return this.positions.outcome(reference, schema, position);
     }
 
+    @Override
+    public CompletableFuture<RecordedOutcome> outcomeRecorded(final String reference, final String schema,
+            final long position) {
+        return this.positions.outcomeRecorded(reference, schema, position);
+    }
+
     // [impl -> dsn~buffered-asynchronous-writes~1]
     @Override
     public CompletableFuture<BufferAcceptance> append(final AsynchronousTransaction transaction) {

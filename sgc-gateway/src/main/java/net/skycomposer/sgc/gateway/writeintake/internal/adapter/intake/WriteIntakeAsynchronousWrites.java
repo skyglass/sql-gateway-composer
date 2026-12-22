@@ -79,6 +79,26 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
         return inTime;
     }
 
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public Optional<Outcome> awaitOutcome(final String reference, final String schema, final long position,
+            final Duration timeout) {
+        final CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome> recorded =
+                this.acceptor.outcomeRecorded(reference, schema, position);
+        try {
+            final net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome outcome = recorded
+                    .get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            return Optional.of(new Outcome(outcome.rowCounts(), outcome.sqlState()));
+        } catch (final TimeoutException | ExecutionException _) {
+            recorded.cancel(false);
+            return Optional.empty();
+        } catch (final InterruptedException _) {
+            recorded.cancel(false);
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
     // [impl -> dsn~buffered-asynchronous-writes~1]
     @Override
     public Appended append(final AsynchronousTransaction write) {
@@ -93,7 +113,7 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                 write.idempotencyKey(), searchPath(write.searchPath().schemas()), write.role(),
                 write.producer().map(producer -> new ProducerMark(producer.name(), producer.epoch(),
                         producer.sequence())),
-                write.deadline().map(this.clock.instant()::plus));
+                write.deadline().map(this.clock.instant()::plus), write.answered());
         final BufferAcceptance accepted;
         try {
             accepted = this.acceptor.accept(transaction).join();

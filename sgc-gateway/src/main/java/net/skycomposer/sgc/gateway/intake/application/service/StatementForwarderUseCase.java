@@ -55,6 +55,10 @@ import net.skycomposer.sgc.gateway.intake.domain.WriteModeMarker;
 @Service
 public class StatementForwarderUseCase {
     private static final String NOT_SUPPORTED = "0A000";
+    /** PostgreSQL's SQLSTATE when the completion of a statement is not known. */
+    private static final String COMPLETION_UNKNOWN = "40003";
+    /** The issue that adds synchronous transaction blocks into an exclusive replicable virtual schema. */
+    private static final String SYNCHRONOUS_BLOCKS_ISSUE = "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql";
     private static final String REGISTRAR = "gateway";
     private static final String ROLLBACK = "ROLLBACK";
 
@@ -66,6 +70,11 @@ public class StatementForwarderUseCase {
     private final ClientGrants grants;
     private final AsynchronousWrites writes;
     private final Duration readYourWritesTimeout;
+    private static final Duration LONGEST_SYNCHRONOUS_TIMEOUT = Duration.ofMinutes(10);
+    /** How long after its acceptance a synchronous write into an exclusive schema may still be applied (A5). */
+    private final Duration synchronousTimeout;
+    /** One apply attempt, which a waiting client is given beyond the deadline of its write (A4). */
+    private final Duration applyAttempt;
     private final ExclusiveWritePins pins;
 
     @SuppressWarnings("java:S107") // one setting each, as Spring injects them
@@ -73,8 +82,19 @@ public class StatementForwarderUseCase {
             final RouteCounter counter, final IntakeChecks checks, final ClientGrants grants,
             final AsynchronousWrites writes, final GatewayWriters gatewayWriters, final PinRefusals pinRefusals,
             @Value("${sgc.gateway.default-reference}") final String defaultReference,
-            @Value("${sgc.gateway.buffer.read-your-writes-timeout:5s}") final Duration readYourWritesTimeout) {
+            @Value("${sgc.gateway.buffer.read-your-writes-timeout:5s}") final Duration readYourWritesTimeout,
+            @Value("${sgc.gateway.journal.synchronous-timeout:30s}") final Duration synchronousTimeout,
+            @Value("${sgc.gateway.buffer.apply.period:1s}") final Duration applyAttempt) {
         this.readYourWritesTimeout = readYourWritesTimeout;
+        if (synchronousTimeout.isNegative() || synchronousTimeout.isZero()
+                || synchronousTimeout.compareTo(LONGEST_SYNCHRONOUS_TIMEOUT) > 0) {
+            throw new IllegalArgumentException(ErrorMessage.error("E-SGC-171")
+                    .message("The synchronous timeout {{timeout}} is not above 0 and at most 10 minutes.",
+                            synchronousTimeout)
+                    .mitigation("Set sgc.gateway.journal.synchronous-timeout between 1 ms and 10 min.").toString());
+        }
+        this.synchronousTimeout = synchronousTimeout;
+        this.applyAttempt = applyAttempt;
         this.pins = new ExclusiveWritePins(grammar, gatewayWriters, pinRefusals);
         this.grammar = grammar;
         this.checks = checks;
@@ -169,7 +189,7 @@ public class StatementForwarderUseCase {
         final List<OwnAsynchronousWrites.Awaited> late = new ArrayList<>();
         for (final OwnAsynchronousWrites.Awaited awaited : next.awaitedBy(use.reference(), use.schemas())) {
             final Duration left = Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
-            if (this.writes.awaitApplied(awaited.log().reference(), awaited.log().schema(), awaited.position(), left)) {
+            if (appliedOnReference(awaited, left)) {
                 next = next.applied(awaited);
             } else {
                 late.add(awaited);
@@ -184,6 +204,18 @@ public class StatementForwarderUseCase {
                 .map(refusal -> new Awaiting(refused(refusal, decided.transaction(), use.open()), after,
                         Optional.empty()))
                 .orElseGet(() -> new Awaiting(decided, after, answer.warning()));
+    }
+
+    /**
+     * @return whether the reference applied a session's own write: for an exclusive schema, once its reference recorded
+     *         the write's outcome, since a read runs on the reference while the other databases follow later
+     */
+    private boolean appliedOnReference(final OwnAsynchronousWrites.Awaited awaited, final Duration left) {
+        final OwnAsynchronousWrites.Awaited.Log log = awaited.log();
+        final boolean exclusive = Optional.ofNullable(this.configurations.find(Set.of(log.schema())).get(log.schema()))
+                .filter(configuration -> configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE).isPresent();
+        return exclusive ? this.writes.awaitOutcome(log.reference(), log.schema(), awaited.position(), left).isPresent()
+                : this.writes.awaitApplied(log.reference(), log.schema(), awaited.position(), left);
     }
 
     /**
@@ -288,6 +320,11 @@ public class StatementForwarderUseCase {
                     .orElseGet(() -> Decided.answers(new GatewayAnswer.Deferred(), afterwards));
         }
         if (decision.route() == Route.REPLICATE && !decision.isRefused()) {
+            if (open && mode == WriteMode.SYNCHRONOUS) {
+                return refused(new Refusal(NOT_SUPPORTED, StatementRouterDomainService.notAvailableYet(
+                        Route.REPLICATE, schemas.first(), decision.reference().orElse(session.reference()),
+                        SYNCHRONOUS_BLOCKS_ISSUE).refusal().orElseThrow()), next, open);
+            }
             // pinned and authorized above; buffer(...) takes it into the schema's transaction log
             return Decided.answers(new GatewayAnswer.Deferred(), next);
         }
@@ -400,20 +437,65 @@ public class StatementForwarderUseCase {
             final String reference, final List<String> parameters, final Optional<WriteModeMarker> marker,
             final ClientSession session, final SessionRole role, final SessionSearchPath searchPath,
             final ClientTransaction current, final boolean open) {
-        if (marker.flatMap(WriteModeMarker::deadline).isPresent()) {
-            return refused(new Refusal(NOT_SUPPORTED, ErrorMessage.error("E-SGC-168")
-                    .message("The asynchronous write into the exclusive replicable virtual schema {{schema}} carries a "
-                            + "deadline, which every database would decide at its own apply.", schema)
-                    .mitigation("Send the write without a deadline.").toString()), current, open);
-        }
         final PinDecision pin = this.pins.decide(sql, analysis, schema, session, role.login(), SessionSettings.none());
         if (pin instanceof final PinDecision.Refused refused) {
             return refused(refused.refusal(), current, open);
         }
         final PinnedWrite pinned = ((PinDecision.Pinned) pin).write();
-        return taken(reference, schema, new ClientTransaction.HeldWrite(pinned.rewritten(),
-                pinned.parameters(parameters, java.util.concurrent.ThreadLocalRandom.current()), pinned.decided()),
-                marker, role, searchPath, current, open);
+        final ClientTransaction.HeldWrite write = new ClientTransaction.HeldWrite(pinned.rewritten(),
+                pinned.parameters(parameters, java.util.concurrent.ThreadLocalRandom.current()), pinned.decided());
+        if (open || current.modeOf(marker) == WriteMode.ASYNCHRONOUS) {
+            return taken(reference, schema, write, marker, role, searchPath, current, open);
+        }
+        return answered(reference, schema, write, marker, role, searchPath, current);
+    }
+
+    /**
+     * Takes a synchronous write into an exclusive schema's transaction log and answers it from the outcome the
+     * reference recorded, which every instance reads, never from a clock of its own (A4, H3): its command tag with
+     * the rows it changed, or the SQLSTATE that discarded it, naming no value; without an outcome by its deadline and
+     * one apply attempt, a retryable "outcome not known yet" that names the transaction.
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private Decided answered(final String reference, final String schema, final ClientTransaction.HeldWrite write,
+            final Optional<WriteModeMarker> marker, final SessionRole role, final SessionSearchPath searchPath,
+            final ClientTransaction current) {
+        final Duration deadline = marker.flatMap(WriteModeMarker::deadline).orElse(this.synchronousTimeout);
+        final AsynchronousWrites.Appended appended = this.writes.append(new AsynchronousWrites.AsynchronousTransaction(
+                reference, schema, List.of(new AsynchronousWrites.Write(write.sql(), write.parameters(),
+                        write.decided())), current.keyOf(marker), searchPath, role.login(),
+                marker.flatMap(WriteModeMarker::producer).map(StatementForwarderUseCase::producer),
+                Optional.of(deadline), true));
+        if (!(appended.answer() instanceof GatewayAnswer.Accepted) || appended.transactionId().isEmpty()) {
+            return Decided.answers(appended.answer(), current);
+        }
+        final String transactionId = appended.transactionId().get();
+        final Optional<AsynchronousWrites.Outcome> outcome = this.writes.awaitOutcome(reference, schema,
+                appended.position(), deadline.plus(this.applyAttempt));
+        if (outcome.isEmpty()) {
+            return Decided.answers(new GatewayAnswer.Refused(COMPLETION_UNKNOWN, ErrorMessage.error("E-SGC-169")
+                    .message("The outcome of transaction {{transaction}} in the transaction log of schema {{schema}} "
+                            + "is not known yet; it may still be applied.", transactionId, schema)
+                    .mitigation("Ask for the transaction's outcome by its ID before sending it again, or send it again "
+                            + "with an idempotency key.").toString()), current);
+        }
+        final Optional<String> discarded = outcome.get().sqlState();
+        if (discarded.isPresent()) {
+            return Decided.answers(new GatewayAnswer.Refused(discarded.get(), ErrorMessage.error("E-SGC-170")
+                    .message("The reference database discarded transaction {{transaction}} of schema {{schema}} with "
+                            + "SQLSTATE {{sqlState}}; no database keeps its rows.", transactionId, schema,
+                            discarded.get())
+                    .mitigation("Correct the write and send it again; the reference database's log names the cause.")
+                    .toString()), current);
+        }
+        return Decided.answers(new GatewayAnswer.Completed(completedTag(write.sql(),
+                outcome.get().rowCounts().stream().mapToLong(Long::longValue).sum()), ""), current);
+    }
+
+    /** @return the command tag PostgreSQL answers a write with, with the rows it changed */
+    static String completedTag(final String sql, final long rows) {
+        final String tag = AsynchronousWrites.commandTag(sql);
+        return tag.substring(0, tag.lastIndexOf(' ') + 1) + rows;
     }
 
     /** Takes an asynchronous write into its schema's write log in autocommit, or holds it until its transaction ends. */
