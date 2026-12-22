@@ -17,7 +17,7 @@ Feature: schema-lister
       | gone      | BUFFERED   | rewind-bank | teller      | the schema is dropped |
       | warehouse | REPLICABLE | reference   | teller      | owns it               |
     When the teller lists the declarations with "SHOW GATEWAY SCHEMAS"
-    Then the result has the columns "schema", "mode", "reference", "declared_by", and "declared_at"
+    Then the result has the columns "schema", "mode", "reference", "declared_by", "declared_at", and "databases"
     And it lists exactly:
       | schema   | mode       | reference   | declared_by |
       | accounts | REPLICABLE | rewind-bank | teller      |

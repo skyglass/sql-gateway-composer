@@ -45,6 +45,37 @@ public interface StructureCatalog {
     }
 
     /**
+     * @param session    a session of the catalog login
+     * @param schema     the schema, which exists
+     * @param declarer   the role that declares the schema
+     * @param onlyWriter the login that alone may write the schema, the database's apply login
+     * @return whether the declarer may declare the schema, how many relations it holds, and which logins besides
+     *         {@code onlyWriter} may write it, as the database resolves their privileges; empty when the provider
+     *         cannot tell, so that the schema is not declared exclusive
+     * @throws ProviderException when the database cannot answer
+     */
+    default Optional<SchemaWriters> writers(final ProviderSession session, final String schema, final String declarer,
+            final String onlyWriter) throws ProviderException {
+        return Optional.empty();
+    }
+
+    /**
+     * Who may write a schema, for its exclusive declaration (ADR-154, ADR-173).
+     *
+     * @param declarerMayDeclare whether the declarer is a member of the schema's owner role
+     * @param relations          how many relations the schema holds
+     * @param otherWriters       the logins, other than the only writer, the superusers, and the logins that may act
+     *                           as the only writer, that own the schema, hold a write privilege on it or its tables,
+     *                           also inherited, or may take a role that does
+     */
+    record SchemaWriters(boolean declarerMayDeclare, int relations, Set<String> otherWriters) {
+        /** Copies the writers. */
+        public SchemaWriters {
+            otherWriters = Set.copyOf(otherWriters);
+        }
+    }
+
+    /**
      * @param session a session of the catalog login
      * @param schema  the relation's schema
      * @param name    the relation's name

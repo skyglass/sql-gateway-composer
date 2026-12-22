@@ -2,6 +2,7 @@ package net.skycomposer.sgc.gateway.intake.internal.adapter.protocol;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import net.skycomposer.sgc.database.spi.ClientSessionAccess;
@@ -10,10 +11,13 @@ import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.gateway.AsynchronousOutcomes;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.port.SessionAccess;
+import net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
+import net.skycomposer.sgc.gateway.intake.domain.DatabaseState;
+import net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration;
 import net.skycomposer.sgc.gateway.intake.domain.GatewayStatement;
 import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 import net.skycomposer.sgc.gateway.intake.domain.ListedSchema;
@@ -26,17 +30,20 @@ import net.skycomposer.sgc.gateway.intake.domain.SessionFacts;
  * its protocol.
  */
 final class ProtocolGatewayStatements {
-    static final List<String> COLUMNS = List.of("schema", "mode", "reference", "declared_by", "declared_at");
+    static final List<String> COLUMNS = List.of("schema", "mode", "reference", "declared_by", "declared_at",
+            "databases");
 
     private final GatewayStatementParser parser;
     private final SchemaDeclarerUseCase declarer;
     private final SchemaListerUseCase lister;
     private final AsynchronousOutcomes outcomes;
     private final LongReadRunnerUseCase longReads;
+    private final ExclusiveSchemaDeclarerUseCase exclusive;
 
     ProtocolGatewayStatements(final GatewayStatementParser parser, final SchemaDeclarerUseCase declarer,
             final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes,
-            final LongReadRunnerUseCase longReads) {
+            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive) {
+        this.exclusive = exclusive;
         this.parser = parser;
         this.declarer = declarer;
         this.lister = lister;
@@ -52,7 +59,8 @@ final class ProtocolGatewayStatements {
                 .map(parsed -> switch (parsed) {
                     case GatewayStatement.ListDeclarations _ -> COLUMNS;
                     case GatewayStatement.ShowOutcome _ -> AsynchronousOutcomes.COLUMNS;
-                    case GatewayStatement.Removed _ -> List.<String>of();
+                    case GatewayStatement.Removed _, GatewayStatement.DeclareExclusive _,
+                            GatewayStatement.EndExclusive _ -> List.<String>of();
                     case GatewayStatement.SubmitQuery _ -> List.of("submit_query");
                     case GatewayStatement.ShowQueryStatus _ -> LongReadRunnerUseCase.STATUS_COLUMNS;
                     case GatewayStatement.FetchQueryResult fetched -> this.longReads.resultColumns(fetched.queryId());
@@ -65,6 +73,16 @@ final class ProtocolGatewayStatements {
         return this.parser.parse(statement).map(parsed -> switch (parsed) {
             case final GatewayStatement.ListDeclarations _ -> listing(this.lister.list(session, sessionAccess(access)));
             case final GatewayStatement.Removed removed -> refused(this.declarer.run(removed));
+            case final GatewayStatement.DeclareExclusive declared -> switch (this.exclusive.declare(declared, session,
+                    sessionAccess(access))) {
+                case ExclusiveDeclaration.Refused(final Refusal refusal) -> refused(refusal);
+                case ExclusiveDeclaration.Declared(final String _, final Map<String, DatabaseState> _,
+                        final List<String> warnings) -> new GatewayAnswer.Completed(
+                                "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA", String.join("\n", warnings));
+            };
+            case final GatewayStatement.EndExclusive ended -> this.exclusive.end(ended, sessionAccess(access))
+                    .map(ProtocolGatewayStatements::refused)
+                    .orElseGet(() -> new GatewayAnswer.Completed("DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA"));
             case GatewayStatement.ShowOutcome(final String asked, final Optional<String> waitFor) -> this.outcomes
                     .outcome(session.reference(), asked, waitFor, access);
             case final GatewayStatement.SubmitQuery submitted -> this.longReads.submit(submitted, session, access);
@@ -80,9 +98,15 @@ final class ProtocolGatewayStatements {
             case SchemaListing.Listed(final List<ListedSchema> schemas) -> new GatewayAnswer.Rows(COLUMNS,
                     schemas.stream().map(listed -> Arrays.asList(listed.configuration().schema(),
                             listed.configuration().mode().name(), listed.configuration().reference(),
-                            listed.declaredBy().orElse(null), listed.declaredAt().toString()))
+                            listed.declaredBy().orElse(null), listed.declaredAt().toString(), databases(listed)))
                             .toList(), "SHOW");
         };
+    }
+
+    private static String databases(final ListedSchema listed) {
+        return listed.databases().isEmpty() ? null : listed.databases().entrySet().stream()
+                .map(database -> database.getKey() + ": " + database.getValue().label())
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private static GatewayAnswer refused(final Refusal refusal) {

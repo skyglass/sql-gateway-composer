@@ -154,7 +154,8 @@ class ProtocolConnectorTest {
                 Files.readAllBytes(AUTHORITY.serverKeystore()))), Secret.of(AUTHORITY.keystorePassword()));
         this.connector = new ProtocolConnector(this.opener, this.forwarder,
                 new ProtocolGatewayStatements(this.parser, this.declarer, this.lister, mock(AsynchronousOutcomes.class),
-                        mock(LongReadRunnerUseCase.class)), this.tokenLogins, this.keeper,
+                        mock(LongReadRunnerUseCase.class), mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class)), this.tokenLogins,
+                this.keeper,
                 new TwoByteProtocol(), tls, tls, 0,
                 new ProtocolConnector.Timeouts(Duration.ofSeconds(3), Duration.ofSeconds(30)),
                 new DatabaseKeyCheck(this.presented, new RecordingLog(this.operatorLog)));
@@ -291,7 +292,8 @@ class ProtocolConnectorTest {
                 0, "env:KEYSTORE", "env:KEYSTORE_PASSWORD", "env:UPSTREAM_TRUST", Duration.ofSeconds(4),
                 Duration.ofMinutes(5), ids -> ids.contains("tx-7")
                         ? List.of(new DeadLetterNotices.Notice("tx-7", "W-SGC-97: tx-7 is a dead letter"))
-                        : List.of(), mock(AsynchronousOutcomes.class), mock(LongReadRunnerUseCase.class));
+                        : List.of(), mock(AsynchronousOutcomes.class), mock(LongReadRunnerUseCase.class),
+                mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class));
         assertThat(configured.loginTimeout()).isEqualTo(Duration.ofSeconds(4));
         assertThat(configured.referenceTls().getProtocol()).isEqualTo("TLS");
 

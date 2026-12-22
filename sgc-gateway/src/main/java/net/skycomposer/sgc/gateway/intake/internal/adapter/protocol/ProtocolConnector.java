@@ -47,6 +47,7 @@ import net.skycomposer.sgc.gateway.ProtocolTls;
 import net.skycomposer.sgc.gateway.SecretReference;
 import net.skycomposer.sgc.gateway.SecretStore;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
+import net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ClientSessionOpenerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase;
@@ -104,8 +105,9 @@ class ProtocolConnector implements JettyServerCustomizer, ProtocolSession {
             @Value("${sgc.gateway.protocol.login-timeout:10s}") final Duration loginTimeout,
             @Value("${sgc.gateway.protocol.idle-timeout:1h}") final Duration idleTimeout,
             final DeadLetterNotices deadLetters, final AsynchronousOutcomes outcomes,
-            final LongReadRunnerUseCase longReads) {
-        this(opener, forwarder, new ProtocolGatewayStatements(parser, declarer, lister, outcomes, longReads), tokenLogins, keeper, plugin(database, ServiceLoader.load(WireProtocolServer.class)),
+            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive) {
+        this(opener, forwarder, new ProtocolGatewayStatements(parser, declarer, lister, outcomes, longReads, exclusive),
+                tokenLogins, keeper, plugin(database, ServiceLoader.load(WireProtocolServer.class)),
                 ProtocolTls.server(secrets.read(SecretReference.parse(keystore)),
                         secrets.read(SecretReference.parse(keystorePassword))),
                 ProtocolTls.trusting(secrets.read(SecretReference.parse(upstreamTrust))), port,

@@ -577,8 +577,12 @@ final class PostgresqlSessionRelay {
                 rows.rows().forEach(row -> answer.add(PostgresqlMessage.dataRow(row)));
                 answer.add(PostgresqlMessage.ofText('C', rows.commandTag()));
             }
-            case GatewayAnswer.Completed(final String commandTag) -> answer.add(
-                    PostgresqlMessage.ofText('C', commandTag));
+            case GatewayAnswer.Completed(final String commandTag, final String warning) -> {
+                if (!warning.isEmpty()) {
+                    answer.add(PostgresqlMessage.notice(warning));
+                }
+                answer.add(PostgresqlMessage.ofText('C', commandTag));
+            }
             case GatewayAnswer.Accepted(final String commandTag, final String warning) -> {
                 if (!warning.isEmpty()) {
                     answer.add(PostgresqlMessage.notice(warning));

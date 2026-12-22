@@ -6,6 +6,7 @@ import java.util.Set;
 
 import org.jmolecules.architecture.hexagonal.Port;
 
+import net.skycomposer.sgc.gateway.intake.domain.DatabaseState;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration;
 
@@ -48,6 +49,33 @@ public interface SchemaConfigurations {
      */
     int removePassThroughDeclarations(String removedBy);
 
-    /** @return every declaration and registration, by schema name */
+    /** @return every declaration and registration, by schema name, read from the database */
     List<SchemaDeclaration> all();
+
+    /**
+     * Declares an exclusive replicable virtual schema with its empty structure version, the state of each database, and
+     * its audit row, in one statement, unless the schema is declared already (ADR-154).
+     *
+     * @param configuration the schema, its mode, and the session's reference
+     * @param declaredBy    the role that declares it
+     * @param databases     each database's state, in the statement's order
+     * @return whether it was declared; {@code false} when another declaration came first
+     */
+    boolean declareExclusive(SchemaConfiguration configuration, String declaredBy, Map<String, DatabaseState> databases);
+
+    /**
+     * Ends the declaration of an exclusive replicable virtual schema, with its audit row, in one statement.
+     *
+     * @param schema  the schema
+     * @param endedBy the role that ends it
+     * @return whether it was declared
+     */
+    boolean endExclusive(String schema, String endedBy);
+
+    /**
+     * @param schema   an exclusive replicable virtual schema
+     * @param database one of its databases
+     * @param state    the database's state found by its latest inspection
+     */
+    void changeState(String schema, String database, DatabaseState state);
 }

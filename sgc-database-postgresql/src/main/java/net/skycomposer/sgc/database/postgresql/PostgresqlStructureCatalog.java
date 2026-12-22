@@ -25,6 +25,27 @@ import net.skycomposer.sgc.database.spi.StructureCatalog;
 final class PostgresqlStructureCatalog implements StructureCatalog {
     private static final int FETCH = 1000;
     private static final String SCHEMA = "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ?";
+    private static final String DECLARER = """
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = ?)
+                THEN pg_catalog.pg_has_role(?, n.nspowner, 'MEMBER') ELSE false END
+            FROM pg_catalog.pg_namespace n WHERE n.nspname = ?""";
+    private static final String RELATIONS = """
+            SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ?""";
+    private static final String OTHER_WRITERS = """
+            WITH s AS (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = ?),
+            w AS (
+                SELECT r.oid FROM pg_catalog.pg_roles r, s
+                WHERE pg_catalog.has_schema_privilege(r.oid, s.oid, 'CREATE')
+                    OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace = s.oid
+                        AND c.relkind IN ('r', 'p')
+                        AND pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE'))
+            )
+            SELECT DISTINCT l.rolname FROM pg_catalog.pg_roles l JOIN w ON pg_catalog.pg_has_role(l.oid, w.oid, 'SET')
+            WHERE l.rolcanlogin AND NOT l.rolsuper AND l.rolname <> ?
+                AND NOT COALESCE(pg_catalog.pg_has_role(l.oid,
+                    (SELECT a.oid FROM pg_catalog.pg_roles a WHERE a.rolname = ?), 'SET'), false)
+            ORDER BY 1""";
     private static final String MAY_WRITE = """
             SELECT 1 FROM pg_catalog.pg_namespace n
             WHERE n.nspname = ? AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = ?)
@@ -115,6 +136,20 @@ final class PostgresqlStructureCatalog implements StructureCatalog {
     public boolean mayWrite(final ProviderSession session, final String role, final String schema)
             throws ProviderException {
         return !rows(session, MAY_WRITE, List.of(schema, role, role, role, role, role)).isEmpty();
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public Optional<SchemaWriters> writers(final ProviderSession session, final String schema, final String declarer,
+            final String onlyWriter) throws ProviderException {
+        final List<List<Object>> declares = rows(session, DECLARER, List.of(declarer, declarer, schema));
+        if (declares.isEmpty()) {
+            return Optional.empty();
+        }
+        final int relations = ((Number) rows(session, RELATIONS, List.of(schema)).getFirst().getFirst()).intValue();
+        final Set<String> others = rows(session, OTHER_WRITERS, List.of(schema, onlyWriter, onlyWriter)).stream()
+                .map(row -> row.getFirst().toString()).collect(Collectors.toCollection(java.util.TreeSet::new));
+        return Optional.of(new SchemaWriters(Boolean.TRUE.equals(declares.getFirst().getFirst()), relations, others));
     }
 
     // [impl -> dsn~grant-snapshot-as-events~1]

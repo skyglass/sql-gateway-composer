@@ -526,7 +526,10 @@ public final class NeutralSession implements AutoCloseable {
                 ended();
                 yield answered(answer, sql, parameters, () -> new NeutralResult.RowCount(0));
             }
-            case GatewayAnswer.Completed _ -> new NeutralResult.RowCount(0);
+            case GatewayAnswer.Completed completed -> {
+                warn(completed.warning());
+                yield new NeutralResult.RowCount(0);
+            }
             case GatewayAnswer.Rows rows -> rows(rows);
         };
     }

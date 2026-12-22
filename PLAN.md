@@ -22,7 +22,7 @@ its test level (`doc/design/testing_strategy.md`). The OS-1 story ends with dead
 
 ## Delivery sequence
 
-**Next issues:** `create-an-exclusive-replicable-virtual-schema`, `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated`, `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
+**Next issues:** `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated`, `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
 
 The line above names the next issues in order, in three phases, all three in OS-1, which ends with working demos
 (maintainer, 2026-12-09: "we should still have a working demo in OS-1"; "first you need a working
@@ -183,5 +183,9 @@ GH-102 `prove-that-logical-decoding-reveals-every-change-of-a-postgresql-table` 
 change with its commit time but no role; the gateway's own commits carry a replication origin; change capture is three
 optional parts of a database provider, proven by `ChangeCaptureCompatibilityKit` and implemented for PostgreSQL;
 ADR-212 stops a database of an exclusive replicable virtual schema on a direct write by default, ADR-213).
+GH-104 `create-an-exclusive-replicable-virtual-schema` (`CREATE` and `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA`
+on a reference and its subscribers; the DBA provides an empty schema owned by a role whose only writer is the apply
+login; each database's state is shown and turns readiness down when another writer appears; writes wait for the
+transaction log; a login that may act as the apply login is the operator's trust, ADR-154).
 
 Planned, in order: [`doc/backlog/`](doc/backlog/) `001` to `025` with their dotted issues for OS-1, then `026` to `030`; `031` to `044` later (`018.5`, time-series schemas, is OS-1).

@@ -32,6 +32,11 @@ public class StatementRouterDomainServiceDomainAcceptanceTest {
         this.configurations.put(schema, new SchemaConfiguration(schema, MODES.get(mode), reference));
     }
 
+    @Given("schema {string} is exclusive replicable on reference {string}")
+    public void schemaIsExclusiveReplicable(final String schema, final String reference) {
+        this.configurations.put(schema, new SchemaConfiguration(schema, SchemaMode.EXCLUSIVE_REPLICABLE, reference));
+    }
+
     @Given("the default reference is {string}")
     public void theDefaultReferenceIs(final String reference) {
         this.defaultReference = reference;
@@ -45,6 +50,7 @@ public class StatementRouterDomainServiceDomainAcceptanceTest {
     // [at -> scn~domain-statement-router-domain-service_passes-a-synchronous-write-on-a-buffered-schema-through~1]
     // [at -> scn~domain-statement-router-domain-service_passes-an-unconfigured-schema-to-the-default-reference~1]
     // [at -> scn~domain-statement-router-domain-service_refuses-schemas-on-two-references~1]
+    // [at -> scn~domain-statement-router-domain-service_refuses-a-write-to-an-exclusive-schema-until-its-log-is-written~1]
     @When("a(n) {string} naming {string} is routed on session schema {string}")
     public void aStatementNamingRelationsIsRouted(final String kind, final String relations, final String sessionSchema) {
         route(new StatementAnalysis(StatementKind.valueOf(kind), relations(relations)), sessionSchema);

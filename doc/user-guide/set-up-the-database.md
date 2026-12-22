@@ -25,6 +25,14 @@ GRANT USAGE, CREATE ON SCHEMA public TO ${DBA} WITH GRANT OPTION
 
 `createrole_self_grant` lets the DBA act as the roles it creates, for example to drop what they own.
 
+On each further database of the server that the DBA prepares, such as a subscriber of an exclusive replicable virtual
+schema, as the superuser:
+
+<!-- fresh-database-setup:dba-database -->
+```sql
+GRANT CREATE, TEMPORARY ON DATABASE ${DATABASE} TO ${DBA} WITH GRANT OPTION
+```
+
 ## The gateway's own user
 
 The gateway logs into its configuration database with a user of its own, which owns only the configuration schema:
@@ -242,6 +250,69 @@ A client that uses temporary tables:
 ```sql
 GRANT TEMPORARY ON DATABASE ${DATABASE} TO ${ROLE}
 ```
+
+## An exclusive replicable virtual schema
+
+An exclusive replicable virtual schema is written only by the gateway's apply login
+([Declare an exclusive replicable virtual schema](README.md#declare-an-exclusive-replicable-virtual-schema)). On every
+database it names, the DBA creates an owner role whose only member with its privileges is the apply login, and makes
+the declarer a member without them. A DBA who creates roles is a member of them only to administer them, so it takes
+the owner role's `SET` for the setup and gives it back afterwards (DB-18 of the database issues).
+
+Once per server, the owner role, its apply login, and the DBA's own `SET` for the setup:
+
+<!-- fresh-database-setup:exclusive-schema-owner -->
+```sql
+SET createrole_self_grant = '';
+CREATE ROLE ${OWNER} NOLOGIN;
+GRANT ${OWNER} TO ${APPLY_ROLE} WITH INHERIT TRUE, SET TRUE;
+GRANT ${OWNER} TO ${DBA} WITH INHERIT FALSE, SET TRUE
+```
+
+On each database, the empty schema, owned by the role, which the DBA and the readers may use and read:
+
+<!-- fresh-database-setup:exclusive-schema -->
+```sql
+CREATE SCHEMA ${SCHEMA} AUTHORIZATION ${OWNER};
+SET ROLE ${OWNER};
+GRANT USAGE ON SCHEMA ${SCHEMA} TO ${DBA}, ${READER};
+ALTER DEFAULT PRIVILEGES IN SCHEMA ${SCHEMA} GRANT SELECT ON TABLES TO ${READER};
+RESET ROLE
+```
+
+A further declarer, such as a second DBA, becomes a member the same way, without the role's privileges; a member that
+may `SET` the role can write the schema, so the gateway refuses the declaration or turns the database `deviating`:
+
+<!-- fresh-database-setup:exclusive-schema-member -->
+```sql
+GRANT ${OWNER} TO ${ROLE} WITH INHERIT FALSE, SET ${SET}
+```
+
+Then, once per server, the DBA gives the role's `SET` back. It stays a member that may declare the schema, and can no
+longer write it:
+
+<!-- fresh-database-setup:exclusive-schema-declarer -->
+```sql
+REVOKE SET OPTION FOR ${OWNER} FROM ${DBA}
+```
+
+A later grant on the schema or its tables, such as `SELECT` for a new reader, needs the role's `SET` again for the
+grant. A write privilege granted this way, such as `CREATE` on the schema or `UPDATE` on its tables, lets another
+login write the schema:
+
+<!-- fresh-database-setup:exclusive-schema-grant -->
+```sql
+GRANT ${OWNER} TO ${DBA} WITH INHERIT FALSE, SET TRUE;
+SET ROLE ${OWNER};
+GRANT ${PRIVILEGES} ON ${OBJECTS} TO ${ROLE};
+RESET ROLE;
+REVOKE SET OPTION FOR ${OWNER} FROM ${DBA}
+```
+
+The DBA declares the schema through the gateway afterwards. The gateway refuses the declaration while any other login
+may write the schema, also through a role it may `SET`, and turns a database `deviating` when one may later. A login
+that may act as the apply login itself, such as a DBA who created it with `createrole_self_grant`, holds the gateway's
+own power and is not counted: keep that right with the people who operate the gateway.
 
 ## Managed PostgreSQL
 

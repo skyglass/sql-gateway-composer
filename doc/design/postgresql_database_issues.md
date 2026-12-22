@@ -234,3 +234,22 @@ versions and steps to reproduce (`document-database-issue`). Entries are `DB-<n>
 * **Workaround:** `CaptureReadiness` names every such table before the capture starts (`E-PG-17`); the DBA adds a
   primary key or sets `REPLICA IDENTITY USING INDEX` or `FULL`.
 * **Depends on it:** ADR-213, `PostgresqlCaptureReadiness`.
+
+### DB-18 A role's creator may not give it a schema, nor grant on that schema, without taking its role (DOCUMENTED)
+
+* **Versions:** PostgreSQL 18.7 (`postgres:18`); 2026-12-20.
+* **What happens:** a DBA with `CREATEROLE` who creates a role is its member with `ADMIN OPTION` only, without
+  `INHERIT` or `SET`; `CREATE SCHEMA ... AUTHORIZATION <role>` is then refused ("must be able to SET ROLE"), and once
+  the schema belongs to the role, the DBA's `GRANT` on it is refused (`42501`). `pg_has_role(dba, role, 'MEMBER')`
+  stays true while `'SET'` and `'USAGE'` are false, and the DBA's `INSERT` into the schema is refused. We assumed the
+  creator could give the role a schema directly.
+* **Reproduce:** the ownership probe of GH-104 on the shared test database; the background of the scenarios of
+  `exclusive-schema-declarer` applies the setup in this order and checks the DBA's membership.
+* **Workaround:** the DBA grants itself the role `WITH SET TRUE, INHERIT FALSE`, creates the schema with the role as
+  owner, grants `SELECT` to the clients, and revokes the `SET` option again; the DBA stays a member that may declare
+  the schema and cannot write it (`create-an-exclusive-replicable-virtual-schema`).
+* **Also:** a DBA whose `createrole_self_grant` is `set, inherit` holds `SET` and `INHERIT` on every role it creates,
+  granted as by the bootstrap superuser, which the DBA cannot revoke; through the apply login it may then act as the
+  owner role. The setup turns `createrole_self_grant` off for the owner role, and the gateway does not count a login
+  that may act as the apply login as another writer (ADR-154).
+* **Depends on it:** ADR-173, the declaration of an exclusive replicable virtual schema.

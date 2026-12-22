@@ -39,6 +39,24 @@ erDiagram
         string declaredBy
         timestamp declaredAt
     }
+    DATABASEINSPECTION {
+        string database
+        boolean answered
+        boolean schemaHeld
+        boolean declarerMayDeclare
+        int tables
+        string otherWriters
+        string captureProblems
+    }
+    DATABASESTATE {
+        string database
+        string state
+    }
+    EXCLUSIVEDECLARATION {
+        string schema
+        string outcome
+        string warnings
+    }
     GATEWAYSTATEMENT {
         string kind
         string schema
@@ -103,4 +121,7 @@ erDiagram
     SCHEMADECLARATIONDOMAINSERVICE ||--o{ LISTEDSCHEMA : "lists, by the session facts"
     SCHEMADECLARATION ||--|| SCHEMACONFIGURATION : "holds"
     SCHEMADECLARATION ||--o| LISTEDSCHEMA : "is shown to one client as"
+    SCHEMADECLARATIONDOMAINSERVICE ||--o{ EXCLUSIVEDECLARATION : "decides, from the inspections"
+    EXCLUSIVEDECLARATION ||--|{ DATABASEINSPECTION : "is decided from one per database"
+    SCHEMADECLARATION ||--o{ DATABASESTATE : "has one per database"
 ```

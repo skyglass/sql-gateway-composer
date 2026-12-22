@@ -52,6 +52,11 @@
   database, and tells its own commits apart by their mark. Capture is a plugin of the database provider, proven by a
   compatibility kit any database can run; before a capture starts, the gateway names each missing setting, right, or
   key with `E-PG-13` to `E-PG-17` and what to do (`doc/experiments/change-visibility.md`).
+* Dana declares an empty schema exclusive with `CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank USING POSTGRESQL AT
+  "rewind-bank", "rewind-bank-copy"`: the gateway checks on every database that the schema exists, is empty, and only
+  the apply login may write it, and `SHOW GATEWAY SCHEMAS` shows each database `ready`, `unreachable`, or
+  `deviating`; a later grant to another writer turns readiness down. Writes wait for the transaction log, and the user
+  guide shows the DBA's setup of the owner role.
 
 ## Features
 
@@ -76,6 +81,7 @@
 * GH-98: Write Synchronously and Asynchronously with Three Clients
 * GH-100: Run Long Reads Asynchronously and Fetch Their Results Later
 * GH-102: Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
+* GH-104: Create an Exclusive Replicable Virtual Schema
 
 ## Bug Fixes
 

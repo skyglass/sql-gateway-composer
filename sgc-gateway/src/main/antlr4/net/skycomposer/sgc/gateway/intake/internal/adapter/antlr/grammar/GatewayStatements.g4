@@ -3,14 +3,16 @@
  * every database: they list the declarations and registrations, show the outcome of an asynchronous transaction, and
  * recognize the removed declaration statements only
  * to refuse them, since a schema needs no declaration (ADR-173); they submit, follow, fetch, and cancel long reads with
- * the functions of the schema sgc (ADR-144). Keywords are case-insensitive.
+ * the functions of the schema sgc (ADR-144); they declare and end exclusive replicable virtual schemas (ADR-154).
+ * Keywords are case-insensitive.
  */
 grammar GatewayStatements;
 
 options { caseInsensitive = true; }
 
 statement
-    : (createSchema | dropSchema | showSchemas | showOutcome | submitQuery | queryStatus | queryResult | cancelQuery)
+    : (createSchema | dropSchema | createExclusive | dropExclusive | showSchemas | showOutcome | submitQuery
+      | queryStatus | queryResult | cancelQuery)
       SEMI? EOF
     ;
 
@@ -20,6 +22,21 @@ createSchema
 
 dropSchema
     : DROP GATEWAY SCHEMA schema=name
+    ;
+
+createExclusive
+    : CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA schema=name USING POSTGRESQL AT databases+=name
+      (COMMA databases+=name)* exclusiveOption?
+    ;
+
+exclusiveOption
+    : WITH TRANSACTION_LOG EQ STRING
+    | BASED ON ICEBERG name (DOT name)*
+    | BASED ON POSTGRESQL SCHEMA name
+    ;
+
+dropExclusive
+    : DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA schema=name
     ;
 
 showSchemas
@@ -50,6 +67,13 @@ name
     : IDENTIFIER
     | QUOTED_IDENTIFIER
     | SGC
+    | EXCLUSIVE
+    | REPLICABLE
+    | VIRTUAL
+    | POSTGRESQL
+    | TRANSACTION_LOG
+    | BASED
+    | ICEBERG
     ;
 
 CREATE  : 'CREATE';
@@ -67,6 +91,16 @@ FROM    : 'FROM';
 LIMIT   : 'LIMIT';
 OFFSET  : 'OFFSET';
 SGC     : 'SGC';
+EXCLUSIVE  : 'EXCLUSIVE';
+REPLICABLE : 'REPLICABLE';
+VIRTUAL    : 'VIRTUAL';
+POSTGRESQL : 'POSTGRESQL';
+WITH       : 'WITH';
+TRANSACTION_LOG : 'TRANSACTION_LOG';
+BASED      : 'BASED';
+ON         : 'ON';
+ICEBERG    : 'ICEBERG';
+EQ         : '=';
 SUBMIT_QUERY : 'SUBMIT_QUERY';
 QUERY_STATUS : 'QUERY_STATUS';
 QUERY_RESULT : 'QUERY_RESULT';

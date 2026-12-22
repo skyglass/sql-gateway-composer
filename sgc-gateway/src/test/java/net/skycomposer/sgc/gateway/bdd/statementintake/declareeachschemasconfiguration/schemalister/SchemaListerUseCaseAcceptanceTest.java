@@ -89,11 +89,11 @@ public class SchemaListerUseCaseAcceptanceTest {
         this.steps.run(TellerDatabase.ROLE, false, sql);
     }
 
-    @Then("the result has the columns {string}, {string}, {string}, {string}, and {string}")
+    @Then("the result has the columns {string}, {string}, {string}, {string}, {string}, and {string}")
     public void theResultHasTheColumns(final String first, final String second, final String third,
-            final String fourth, final String fifth) {
+            final String fourth, final String fifth, final String sixth) {
         assertThat((Throwable) this.steps.error()).isNull();
-        assertThat(this.steps.columns()).containsExactly(first, second, third, fourth, fifth);
+        assertThat(this.steps.columns()).containsExactly(first, second, third, fourth, fifth, sixth);
     }
 
     @Then("it lists exactly:")

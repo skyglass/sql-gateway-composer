@@ -70,8 +70,8 @@ class VaultSecretReferenceIT {
             assertThat(store.read(PASSWORD).<String>use(String::new)).as("the value read last stays in use")
                     .isEqualTo(ROTATED);
             assertThat(down).hasMessageStartingWith("E-SGC-16");
-            assertThat(store.unreadable()).containsExactly("vault:secret/sgc-gateway/journal#key",
-                    "vault:secret/other/database#password");
+            assertThat(store.unreadable()).containsExactly("vault:secret/other/database#password",
+                    "vault:secret/sgc-gateway/journal#key");
             canary.assertAbsent(refused, down, store.unreadable(), SecretStoreConfiguration.health(store).getDetails(),
                     metrics.getMetersAsString());
         }

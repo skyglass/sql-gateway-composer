@@ -16,6 +16,7 @@ The use cases of the statement intake bounded context ([model](model.md)), with 
 | [Statement Intake](model.md) (`intake`) | `intake` | `neutral-protocol-session-server` | Client application |
 | [Statement Intake](model.md) (`intake`) | `intake` | `database-provider-finder` | Administrator, Service instance |
 | [Statement Intake](model.md) (`intake`) | `intake` | `schema-declarer` | DBA |
+| [Statement Intake](model.md) (`intake`) | `intake` | `exclusive-schema-declarer` | DBA |
 | [Statement Intake](model.md) (`intake`) | `intake` | `schema-lister` | DBA, Client application |
 | [Statement Intake](model.md) (`intake`) | `intake` | `long-read-runner` | Client application, Analyst |
 
@@ -166,6 +167,18 @@ Needs: scn
 ### schema-declarer
 
 `uc~statement-intake.schema-declarer~1`
+
+Status: proposed
+
+Covers:
+- `bp~build-and-run-an-event-sourced-application~1`
+- `act~dba~1`
+
+Needs: scn
+
+### exclusive-schema-declarer
+
+`uc~statement-intake.exclusive-schema-declarer~1`
 
 Status: proposed
 

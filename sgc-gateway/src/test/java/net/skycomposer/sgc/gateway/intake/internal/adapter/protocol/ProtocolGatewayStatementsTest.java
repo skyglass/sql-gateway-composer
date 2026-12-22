@@ -41,8 +41,10 @@ class ProtocolGatewayStatementsTest {
     private final ClientSessionAccess access = mock(ClientSessionAccess.class);
     private final AsynchronousOutcomes outcomes = mock(AsynchronousOutcomes.class);
     private final LongReadRunnerUseCase longReads = mock(LongReadRunnerUseCase.class);
+    private final net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase exclusive = mock(
+            net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class);
     private final ProtocolGatewayStatements statements = new ProtocolGatewayStatements(this.parser, this.declarer,
-            this.lister, this.outcomes, this.longReads);
+            this.lister, this.outcomes, this.longReads, this.exclusive);
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test
@@ -77,12 +79,45 @@ class ProtocolGatewayStatementsTest {
                 new ListedSchema(new SchemaConfiguration("accounts", SchemaMode.BUFFERED, "rewind-bank"),
                         Optional.of("teller"), AT),
                 new ListedSchema(new SchemaConfiguration("ledger", SchemaMode.REPLICABLE, "rewind-bank"),
-                        Optional.empty(), AT))));
+                        Optional.empty(), AT),
+                new ListedSchema(new SchemaConfiguration("bank", SchemaMode.EXCLUSIVE_REPLICABLE, "rewind-bank"),
+                        Optional.of("teller"), AT, new java.util.LinkedHashMap<>(java.util.Map.of("rewind-bank",
+                                net.skycomposer.sgc.gateway.intake.domain.DatabaseState.READY))))));
         assertThat(this.statements.answer("list", SESSION, this.access)).contains(new GatewayAnswer.Rows(
                 ProtocolGatewayStatements.COLUMNS,
-                List.of(List.of("accounts", "BUFFERED", "rewind-bank", "teller", "2026-12-09T10:00:00Z"),
-                        Arrays.asList("ledger", "REPLICABLE", "rewind-bank", null, "2026-12-09T10:00:00Z")),
+                List.of(Arrays.asList("accounts", "BUFFERED", "rewind-bank", "teller", "2026-12-09T10:00:00Z", null),
+                        Arrays.asList("ledger", "REPLICABLE", "rewind-bank", null, "2026-12-09T10:00:00Z", null),
+                        List.of("bank", "EXCLUSIVE_REPLICABLE", "rewind-bank", "teller", "2026-12-09T10:00:00Z",
+                                "rewind-bank: ready")),
                 "SHOW"));
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void answersADeclarationWithItsWarningsOrItsRefusalAndAnEndedDeclaration() {
+        final GatewayStatement.DeclareExclusive declare = new GatewayStatement.DeclareExclusive("bank",
+                List.of("rewind-bank"), Optional.empty());
+        final GatewayStatement.EndExclusive end = new GatewayStatement.EndExclusive("bank");
+        when(this.parser.mayBeGatewayStatement(any())).thenReturn(true);
+        when(this.parser.parse("declare")).thenReturn(Optional.of(declare));
+        when(this.parser.parse("end")).thenReturn(Optional.of(end));
+        when(this.exclusive.declare(eq(declare), eq(SESSION), any())).thenReturn(
+                new net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration.Declared("bank", java.util.Map.of(
+                        "rewind-bank", net.skycomposer.sgc.gateway.intake.domain.DatabaseState.READY),
+                        List.of("W-SGC-163: one", "W-SGC-163: two")),
+                new net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration.Refused(
+                        new Refusal("42P06", "E-SGC-159: declared")));
+        when(this.exclusive.end(eq(end), any())).thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Refusal("42704", "E-SGC-161: not declared")));
+        assertThat(this.statements.describe("declare")).contains(List.of());
+        assertThat(this.statements.answer("declare", SESSION, this.access)).contains(new GatewayAnswer.Completed(
+                "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA", "W-SGC-163: one\nW-SGC-163: two"));
+        assertThat(this.statements.answer("declare", SESSION, this.access))
+                .contains(new GatewayAnswer.Refused("42P06", "E-SGC-159: declared"));
+        assertThat(this.statements.answer("end", SESSION, this.access))
+                .contains(new GatewayAnswer.Completed("DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA"));
+        assertThat(this.statements.answer("end", SESSION, this.access))
+                .contains(new GatewayAnswer.Refused("42704", "E-SGC-161: not declared"));
     }
 
     // [utest -> dsn~schemas-declared-only-with-sql~1]
