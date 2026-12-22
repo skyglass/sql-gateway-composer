@@ -92,7 +92,7 @@ final class PostgresqlSessionRelay {
     private final ConcurrentLinkedDeque<Expected> expected = new ConcurrentLinkedDeque<>();
     private final AtomicReference<SessionSearchPath> searchPath = new AtomicReference<>();
     private final AtomicReference<SessionRole> role = new AtomicReference<>();
-    private final Map<String, String> settings = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> reportedSettings = new java.util.concurrent.ConcurrentHashMap<>();
     private final Optional<LoginCredentials> kept;
     /** Whether a statement changed the role inside a transaction, which its end may undo. */
     private boolean roleChangedInTransaction;
@@ -170,7 +170,7 @@ final class PostgresqlSessionRelay {
     private void settings(final List<String> values) {
         for (int index = 0; index < SETTINGS.size() && index + 4 < values.size(); index++) {
             if (values.get(index + 4) != null) {
-                this.settings.put(SETTINGS.get(index), values.get(index + 4));
+                this.reportedSettings.put(SETTINGS.get(index), values.get(index + 4));
             }
         }
     }
@@ -180,7 +180,7 @@ final class PostgresqlSessionRelay {
     private void reported(final PostgresqlMessage status) {
         final String name = status.firstText();
         if (SETTINGS.contains(name)) {
-            this.settings.put(name, status.secondText());
+            this.reportedSettings.put(name, status.secondText());
         }
     }
 
@@ -471,7 +471,7 @@ final class PostgresqlSessionRelay {
     private Optional<GatewayAnswer> decide(final ClientStatement statement) {
         try {
             return this.statements.decide(statement, this.searchPath.get(), this.role.get(),
-                    SessionSettings.of(this.settings));
+                    SessionSettings.of(this.reportedSettings));
         } catch (final RuntimeException exception) {
             return Optional.of(new GatewayAnswer.Refused(NOT_SUPPORTED, ErrorMessage.error("E-PG-5")
                     .message("The gateway cannot decide the route of the statement: {{reason}}.",
@@ -697,7 +697,7 @@ final class PostgresqlSessionRelay {
 
         @Override
         public SessionSettings settings() {
-            return SessionSettings.of(PostgresqlSessionRelay.this.settings);
+            return SessionSettings.of(PostgresqlSessionRelay.this.reportedSettings);
         }
 
         @Override

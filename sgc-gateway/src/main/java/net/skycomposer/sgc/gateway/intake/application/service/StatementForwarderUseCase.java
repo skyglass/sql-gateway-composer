@@ -200,7 +200,7 @@ public class StatementForwarderUseCase {
     @Transactional
     public Decided admit(final ClientStatement statement, final ClientSession session, final SessionRole role,
             final SessionSearchPath searchPath, final ClientTransaction transaction) {
-        return admit(statement, session, role, searchPath, transaction, SessionSettings.none());
+        return admitted(statement, session, role, searchPath, transaction, SessionSettings.none());
     }
 
     /**
@@ -216,10 +216,15 @@ public class StatementForwarderUseCase {
      * @param settings    the session's settings
      * @return the decision
      */
-    // [impl -> dsn~statement-nesting-limit-before-parsing~1]
-    // [impl -> dsn~write-mode-chosen-per-transaction~1]
     @Transactional
     public Decided admit(final ClientStatement statement, final ClientSession session, final SessionRole role,
+            final SessionSearchPath searchPath, final ClientTransaction transaction, final SessionSettings settings) {
+        return admitted(statement, session, role, searchPath, transaction, settings);
+    }
+
+    // [impl -> dsn~statement-nesting-limit-before-parsing~1]
+    // [impl -> dsn~write-mode-chosen-per-transaction~1]
+    private Decided admitted(final ClientStatement statement, final ClientSession session, final SessionRole role,
             final SessionSearchPath searchPath, final ClientTransaction transaction, final SessionSettings settings) {
         final boolean open = statement.transaction() != ClientStatement.Transaction.NONE;
         final boolean failedThere = statement.transaction() == ClientStatement.Transaction.FAILED;

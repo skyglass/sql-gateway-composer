@@ -31,6 +31,9 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  */
 final class PostgresqlWritePinner {
     private static final String NOT_SUPPORTED = "0A000";
+    private static final String INSERT = "INSERT";
+    private static final String UPDATE = "UPDATE";
+    private static final String DELETE = "DELETE";
     private static final String PG_CATALOG = "pg_catalog";
     private static final Set<String> CLOCKS = Set.of("now", "current_timestamp", "transaction_timestamp",
             "statement_timestamp");
@@ -83,15 +86,15 @@ final class PostgresqlWritePinner {
             if (statement.insertStatement() != null) {
                 final PostgresqlStatementParser.InsertStatementContext insert = statement.insertStatement();
                 final Set<String> privileges = insert.onConflict() != null && insert.onConflict().UPDATE() != null
-                        ? Set.of("INSERT", "UPDATE") : Set.of("INSERT");
+                        ? Set.of(INSERT, UPDATE) : Set.of(INSERT);
                 return single(insert, insert.relation(), privileges, !valuesOnly(insert.insertSource()));
             }
             if (statement.updateStatement() != null) {
-                return single(statement.updateStatement(), statement.updateStatement().relation(), Set.of("UPDATE"),
+                return single(statement.updateStatement(), statement.updateStatement().relation(), Set.of(UPDATE),
                         true);
             }
             if (statement.deleteStatement() != null) {
-                return single(statement.deleteStatement(), statement.deleteStatement().relation(), Set.of("DELETE"),
+                return single(statement.deleteStatement(), statement.deleteStatement().relation(), Set.of(DELETE),
                         true);
             }
             if (statement.mergeStatement() != null) {
@@ -99,11 +102,11 @@ final class PostgresqlWritePinner {
                 for (final PostgresqlStatementParser.MergeWhenContext when : statement.mergeStatement().mergeWhen()) {
                     final PostgresqlStatementParser.MergeActionContext action = when.mergeAction();
                     if (action.UPDATE() != null) {
-                        privileges.add("UPDATE");
+                        privileges.add(UPDATE);
                     } else if (action.DELETE() != null) {
-                        privileges.add("DELETE");
+                        privileges.add(DELETE);
                     } else if (action.INSERT() != null) {
-                        privileges.add("INSERT");
+                        privileges.add(INSERT);
                     }
                 }
                 return single(statement.mergeStatement(), statement.mergeStatement().relation(), privileges, true);
@@ -146,8 +149,8 @@ final class PostgresqlWritePinner {
         RelationName table() {
             final List<PostgresqlStatementParser.IdentifierContext> parts = this.relation.qualifiedName().identifier();
             final String name = PostgresqlStatementAnalyzer.fold(parts.getLast());
-            return parts.size() > 1 ? RelationName.of(PostgresqlStatementAnalyzer.fold(parts.get(parts.size() - 2)),
-                    name) : RelationName.of(null, name);
+            return RelationName.of(parts.size() > 1 ? PostgresqlStatementAnalyzer.fold(parts.get(parts.size() - 2))
+                    : null, name);
         }
     }
 

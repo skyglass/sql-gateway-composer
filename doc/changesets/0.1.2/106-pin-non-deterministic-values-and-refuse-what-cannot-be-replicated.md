@@ -1,4 +1,4 @@
-# Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
+# GH-106 Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
 
 **Milestone:** OS-1
 
@@ -86,8 +86,8 @@ timestamp and ID on the reference and the subscriber moved to
 - [x] Specify the requirement and its scenarios (`@pending` first).
 - [x] Rewrite the values into slots and refuse the rest at intake; preview the rewrite.
 - [x] Document what is pinned and what is refused in the user guide (`write-an-exclusive-schema.md`).
-- [ ] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected` (green, 6.9 min, 28 changed classes at 91.6%), and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run the product discovery review before committing a visible change (PASS, in the commit).
+- [x] Run `scripts/local-ci.sh --affected` (green, 6.3 min, 33 changed classes at 92.0%), and Sonar in the final pre-merge check (the pull request's six findings fixed; 13 older ones remain outside it); record the acceptance evidence.
 
 ## Trace Targets
 
@@ -117,7 +117,7 @@ project's decision on non-deterministic statements and its preview of a rewrite 
 
 ## Acceptance Evidence
 
-| Criterion | Evidence | Result |
+| Acceptance criterion | Evidence | Result |
 |---|---|---|
 | `now()`, `random()`, `gen_random_uuid()`, `nextval()` are rewritten into typed slots; one transaction's clocks share one instant | `scn~statement-intake.replicated-write-pinner-previews-the-pinned-values-of-a-write~1` and `...-gives-every-clock-of-a-transaction-one-instant~1` (`ReplicatedWritePinnerUseCaseAcceptanceTest`, `GatewayCucumberIT`, real PostgreSQL); `PostgresqlWritePinnerTest` | Verified |
 | A per-row value in a set-based write, `clock_timestamp()`, and `timeofday()` are refused with codes and mitigations; each refusal is logged with its rule and the gateway's version and counted by rule | `scn~statement-intake.replicated-write-pinner-refuses-what-it-cannot-keep-the-same~1` (`E-PG-18`, `E-PG-19`, `E-PG-20`, `E-SGC-164`; the log line and `sgc.intake.refused{check=<rule>}`); `MicrometerPinRefusalsTest` | Verified |

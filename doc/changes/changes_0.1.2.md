@@ -82,6 +82,7 @@
 * GH-100: Run Long Reads Asynchronously and Fetch Their Results Later
 * GH-102: Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
 * GH-104: Create an Exclusive Replicable Virtual Schema
+* GH-106: Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
 
 ## Bug Fixes
 

@@ -152,11 +152,12 @@ final class PostgresqlStructureCatalog implements StructureCatalog {
     @Override
     public boolean writesThroughGateway(final ProviderSession session, final String login, final RelationName table,
             final Set<String> privileges) throws ProviderException {
-        if (table.schema().isEmpty() || privileges.isEmpty() || !TABLE_PRIVILEGES.containsAll(privileges)) {
+        final String schema = table.schema().orElse(null);
+        if (schema == null || privileges.isEmpty() || !TABLE_PRIVILEGES.containsAll(privileges)) {
             return false;
         }
         for (final String privilege : privileges) {
-            if (rows(session, GATEWAY_WRITER, List.of(table.schema().get(), table.name(), login, privilege))
+            if (rows(session, GATEWAY_WRITER, List.of(schema, table.name(), login, privilege))
                     .isEmpty()) {
                 return false;
             }

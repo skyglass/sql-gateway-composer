@@ -22,7 +22,7 @@ its test level (`doc/design/testing_strategy.md`). The OS-1 story ends with dead
 
 ## Delivery sequence
 
-**Next issues:** `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated`, `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
+**Next issues:** `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, `batch-the-apply-of-the-transaction-log-and-isolate-a-failing-transaction`, `keep-a-dead-letter-log-of-the-transaction-logs-apply`, `compact-the-transaction-log-into-day-objects`, `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`, `check-the-provided-grants-at-readiness-and-report-health`, `replicate-a-replicable-schema-to-a-subscriber-database`, `create-an-exclusive-replicable-virtual-schema-based-on-a-postgresql-schema`, `verify-every-replicated-transaction-by-a-chained-checksum`, `write-the-threat-model`, `define-degraded-operation-when-a-dependency-is-unavailable`, `build-the-rest-api-foundation-with-problem-details`, `secure-the-administration-api-with-keycloak-roles`, `accept-any-openid-connect-provider`, `prove-http2-through-traefik-on-jetty`, `rotate-secrets-and-keys-without-a-restart`, `log-the-gateways-own-users-in-with-tokens-and-guide-the-cutover`
 
 The line above names the next issues in order, in three phases, all three in OS-1, which ends with working demos
 (maintainer, 2026-12-09: "we should still have a working demo in OS-1"; "first you need a working
@@ -187,5 +187,10 @@ GH-104 `create-an-exclusive-replicable-virtual-schema` (`CREATE` and `DROP EXCLU
 on a reference and its subscribers; the DBA provides an empty schema owned by a role whose only writer is the apply
 login; each database's state is shown and turns readiness down when another writer appears; writes wait for the
 transaction log; a login that may act as the apply login is the operator's trust, ADR-154).
+GH-106 `pin-non-deterministic-values-and-refuse-what-cannot-be-replicated` (a write into an exclusive replicable
+virtual schema is rewritten into typed slots by its database provider: one acceptance time per write, drawn values and
+the session's login and schema pinned; what cannot be kept the same is refused with what to write instead, logged, and
+counted; `/* sgc: preview */` shows the rewrite; only a member, without its privileges, of a writer role may write,
+ADR-214).
 
 Planned, in order: [`doc/backlog/`](doc/backlog/) `001` to `025` with their dotted issues for OS-1, then `026` to `030`; `031` to `044` later (`018.5`, time-series schemas, is OS-1).

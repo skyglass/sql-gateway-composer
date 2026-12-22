@@ -87,7 +87,7 @@ public class ReplicatedWritePinnerUseCase {
         }
         final String login = access.login().orElseGet(() -> access.facts(Set.of()).role());
         return switch (this.pins.decide(write, analysis, exclusive.get(), session, login, sessionSettings)) {
-            case PinDecision.Refused(final String _, final var refusal) ->
+            case PinDecision.Refused(_, final var refusal) ->
                 new GatewayAnswer.Refused(refusal.sqlState(), refusal.message());
             case PinDecision.Pinned(final var pinned) -> row(Route.REPLICATE.name(), null, pinned.rewritten(),
                     pinned.pinnedValues(), settings);
