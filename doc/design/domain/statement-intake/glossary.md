@@ -52,4 +52,5 @@ The ubiquitous language of the statement intake bounded context (naming: ADR-23)
 | Drain timeout | How long a session in a transaction may still run after its instance starts to drain (`sgc.gateway.protocol.drain-timeout`). |
 | Pinned value | A value of a write that would differ per database, decided once at intake and kept in a typed slot: the transaction's acceptance time for every clock function, a drawn number or UUID, a sequence value, or a session value (ADR-214). |
 | Slot | The place of a pinned value in a rewritten write, `$n`; the transaction log fills it, so every database applies the same value. |
+| Exclusive write | A write or structure change of an exclusive replicable virtual schema that the gateway commits to the schema's transaction log before any database sees it, answered from its outcome or, with `/* sgc: async */`, once the log holds it. |
 | Preview | The answer to a write sent with `/* sgc: preview */`: its route, its refusal, its rewritten text, its pinned values, and the session's settings; nothing is run or kept. |
