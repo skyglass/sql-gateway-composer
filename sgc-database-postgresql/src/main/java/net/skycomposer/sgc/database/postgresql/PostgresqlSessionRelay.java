@@ -28,6 +28,7 @@ import net.skycomposer.sgc.database.spi.LoginCredentials;
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.errors.ErrorMessage;
 
 /**
@@ -54,7 +55,10 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  */
 final class PostgresqlSessionRelay {
     static final String CURRENT_SCHEMA = "SELECT current_schema(), array_to_string(current_schemas(true), ','), "
-            + "session_user, current_user";
+            + "session_user, current_user, current_setting('TimeZone'), current_setting('DateStyle'), "
+            + "current_setting('IntervalStyle')";
+    /** The settings that change how PostgreSQL turns values into text, which a pinned write keeps (ADR-214). */
+    static final List<String> SETTINGS = List.of("TimeZone", "DateStyle", "IntervalStyle");
     private static final List<Pattern> CHANGES_SEARCH_PATH = List.of(
             Pattern.compile("(?is)(^|;)\\s*SET\\s+((SESSION|LOCAL)\\s+)?search_path\\b"),
             Pattern.compile("(?is)(^|;)\\s*RESET\\s+(search_path|ALL)\\b"),
@@ -88,6 +92,7 @@ final class PostgresqlSessionRelay {
     private final ConcurrentLinkedDeque<Expected> expected = new ConcurrentLinkedDeque<>();
     private final AtomicReference<SessionSearchPath> searchPath = new AtomicReference<>();
     private final AtomicReference<SessionRole> role = new AtomicReference<>();
+    private final Map<String, String> reportedSettings = new java.util.concurrent.ConcurrentHashMap<>();
     private final Optional<LoginCredentials> kept;
     /** Whether a statement changed the role inside a transaction, which its end may undo. */
     private boolean roleChangedInTransaction;
@@ -158,6 +163,25 @@ final class PostgresqlSessionRelay {
         this.reference = reference;
         this.searchPath.set(searchPath(facts));
         this.role.set(role(facts, facts.size() > 2 && facts.get(2) != null ? facts.get(2) : ""));
+        settings(facts);
+    }
+
+    /** Takes the settings of a row of {@link #CURRENT_SCHEMA}, its fifth value and the ones after it. */
+    private void settings(final List<String> values) {
+        for (int index = 0; index < SETTINGS.size() && index + 4 < values.size(); index++) {
+            if (values.get(index + 4) != null) {
+                this.reportedSettings.put(SETTINGS.get(index), values.get(index + 4));
+            }
+        }
+    }
+
+    /** Follows a setting PostgreSQL reports with {@code ParameterStatus}, as after {@code SET TimeZone}. */
+    // [impl -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    private void reported(final PostgresqlMessage status) {
+        final String name = status.firstText();
+        if (SETTINGS.contains(name)) {
+            this.reportedSettings.put(name, status.secondText());
+        }
     }
 
     /**
@@ -431,6 +455,7 @@ final class PostgresqlSessionRelay {
                 if (!query.rows.isEmpty() && query.error == null) {
                     this.searchPath.set(searchPath(query.rows.getFirst()));
                     this.role.set(role(query.rows.getFirst(), this.role.get().login()));
+                    settings(query.rows.getFirst());
                 } else {
                     this.role.set(this.role.get().uncertain());
                 }
@@ -445,7 +470,8 @@ final class PostgresqlSessionRelay {
 
     private Optional<GatewayAnswer> decide(final ClientStatement statement) {
         try {
-            return this.statements.decide(statement, this.searchPath.get(), this.role.get());
+            return this.statements.decide(statement, this.searchPath.get(), this.role.get(),
+                    SessionSettings.of(this.reportedSettings));
         } catch (final RuntimeException exception) {
             return Optional.of(new GatewayAnswer.Refused(NOT_SUPPORTED, ErrorMessage.error("E-PG-5")
                     .message("The gateway cannot decide the route of the statement: {{reason}}.",
@@ -665,6 +691,16 @@ final class PostgresqlSessionRelay {
         }
 
         @Override
+        public Optional<String> login() {
+            return Optional.of(PostgresqlSessionRelay.this.role.get().login());
+        }
+
+        @Override
+        public SessionSettings settings() {
+            return SessionSettings.of(PostgresqlSessionRelay.this.reportedSettings);
+        }
+
+        @Override
         public Optional<LoginCredentials> keptLogin() {
             return PostgresqlSessionRelay.this.kept;
         }
@@ -724,6 +760,10 @@ final class PostgresqlSessionRelay {
                 message.write(this.client.output());
             }
             case 'Z' -> ready(message);
+            case 'S' -> {
+                reported(message);
+                message.write(this.client.output());
+            }
             default -> message.write(this.client.output());
         }
     }
@@ -788,6 +828,10 @@ final class PostgresqlSessionRelay {
                 query.completion.complete(query);
                 query.done.complete(query);
                 idleIfDone();
+            }
+            case 'S' -> {
+                reported(message);
+                message.write(this.client.output());
             }
             default -> message.write(this.client.output());
         }

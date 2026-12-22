@@ -32,6 +32,7 @@ public final class JdbcProviderSession implements ProviderSession {
     private final Connection connection;
     private final Runnable afterClose;
     private final java.util.Set<String> zonedTypeNames;
+    private final SettingsReader settings;
     private final AtomicReference<Statement> running = new AtomicReference<>();
     private boolean implicit;
     private boolean readOnly;
@@ -60,9 +61,42 @@ public final class JdbcProviderSession implements ProviderSession {
      */
     public JdbcProviderSession(final Connection connection, final Runnable afterClose,
             final java.util.Set<String> zonedTypeNames) {
+        this(connection, afterClose, zonedTypeNames, opened -> SessionSettings.none());
+    }
+
+    /**
+     * @param connection     the session's connection, opened with the client's own login
+     * @param afterClose     what the provider releases once the session closed
+     * @param zonedTypeNames the database's type names of a time or timestamp with a time zone that its driver reports
+     *                       as {@code TIME} or {@code TIMESTAMP}, read with their offset
+     * @param settings       reads the session's settings from its connection (ADR-214)
+     */
+    public JdbcProviderSession(final Connection connection, final Runnable afterClose,
+            final java.util.Set<String> zonedTypeNames, final SettingsReader settings) {
         this.connection = connection;
         this.afterClose = afterClose;
         this.zonedTypeNames = java.util.Set.copyOf(zonedTypeNames);
+        this.settings = settings;
+    }
+
+    /** Reads a session's settings from its connection, as the provider's driver keeps them. */
+    @FunctionalInterface
+    public interface SettingsReader {
+        /**
+         * @param connection the session's connection
+         * @return its settings
+         * @throws SQLException when the driver cannot tell
+         */
+        SessionSettings read(Connection connection) throws SQLException;
+    }
+
+    @Override
+    public SessionSettings settings() throws ProviderException {
+        try {
+            return this.settings.read(this.connection);
+        } catch (final SQLException exception) {
+            throw refused(exception);
+        }
     }
 
     @Override

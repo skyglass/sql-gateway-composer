@@ -31,6 +31,22 @@ class JdbcProviderSessionTest {
         this.session.close();
     }
 
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void readsTheSessionsSettingsWithTheProvidersReaderAndRefusesWhatTheDriverCannotTell() throws Exception {
+        final SessionSettings utc = SessionSettings.of(java.util.Map.of("TimeZone", "UTC"));
+        try (JdbcProviderSession read = new JdbcProviderSession(DriverManager.getConnection("jdbc:h2:mem:"
+                + UUID.randomUUID()), () -> { }, java.util.Set.of(), connection -> utc);
+                JdbcProviderSession failing = new JdbcProviderSession(DriverManager.getConnection("jdbc:h2:mem:"
+                        + UUID.randomUUID()), () -> { }, java.util.Set.of(), connection -> {
+                            throw new SQLException("no settings", "08006");
+                        })) {
+            assertThat(read.settings()).isEqualTo(utc);
+            assertThat(catchThrowableOfType(ProviderException.class, failing::settings).sqlState()).isEqualTo("08006");
+        }
+        assertThat(this.session.settings()).isEqualTo(SessionSettings.none());
+    }
+
     @Test
     void returnsAnUpdateCountOrRowsInChunks() throws ProviderException {
         assertThat(this.session.execute("INSERT INTO account VALUES (1, 'ben'), (2, 'ada'), (3, 'eve')"))

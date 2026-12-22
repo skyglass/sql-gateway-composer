@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.ProviderSession;
+import net.skycomposer.sgc.database.spi.RelationName;
 import net.skycomposer.sgc.database.spi.ResultRows;
 import net.skycomposer.sgc.database.spi.SchemaGrants;
 import net.skycomposer.sgc.database.spi.StatementResult;
@@ -46,6 +47,15 @@ final class PostgresqlStructureCatalog implements StructureCatalog {
                 AND NOT COALESCE(pg_catalog.pg_has_role(l.oid,
                     (SELECT a.oid FROM pg_catalog.pg_roles a WHERE a.rolname = ?), 'SET'), false)
             ORDER BY 1""";
+    private static final String GATEWAY_WRITER = """
+            SELECT 1 FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_auth_members m ON true
+            JOIN pg_catalog.pg_roles l ON l.oid = m.member
+            WHERE n.nspname = ? AND c.relname = ? AND l.rolname = ?
+                AND NOT m.set_option AND NOT m.inherit_option
+                AND pg_catalog.has_table_privilege(m.roleid, c.oid, ?)""";
+    private static final Set<String> TABLE_PRIVILEGES = Set.of("INSERT", "UPDATE", "DELETE");
     private static final String MAY_WRITE = """
             SELECT 1 FROM pg_catalog.pg_namespace n
             WHERE n.nspname = ? AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = ?)
@@ -136,6 +146,23 @@ final class PostgresqlStructureCatalog implements StructureCatalog {
     public boolean mayWrite(final ProviderSession session, final String role, final String schema)
             throws ProviderException {
         return !rows(session, MAY_WRITE, List.of(schema, role, role, role, role, role)).isEmpty();
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public boolean writesThroughGateway(final ProviderSession session, final String login, final RelationName table,
+            final Set<String> privileges) throws ProviderException {
+        final String schema = table.schema().orElse(null);
+        if (schema == null || privileges.isEmpty() || !TABLE_PRIVILEGES.containsAll(privileges)) {
+            return false;
+        }
+        for (final String privilege : privileges) {
+            if (rows(session, GATEWAY_WRITER, List.of(schema, table.name(), login, privilege))
+                    .isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]

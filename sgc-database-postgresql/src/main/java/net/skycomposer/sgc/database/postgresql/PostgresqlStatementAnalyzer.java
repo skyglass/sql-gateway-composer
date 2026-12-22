@@ -4,6 +4,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -27,6 +28,7 @@ import net.skycomposer.sgc.database.spi.StatementAnalyzer;
 import net.skycomposer.sgc.database.spi.StatementKind;
 import net.skycomposer.sgc.database.spi.StatementTooComplexException;
 import net.skycomposer.sgc.database.spi.StructureReferences;
+import net.skycomposer.sgc.database.spi.WritePinning;
 
 /**
  * Analyzes PostgreSQL statements with the plugin's own grammar ({@code PostgresqlStatement.g4}, ADR-178): their kind
@@ -50,6 +52,12 @@ public final class PostgresqlStatementAnalyzer implements StatementAnalyzer {
         return analyze(sql, Integer.MAX_VALUE);
     }
 
+    // [impl -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Override
+    public Optional<WritePinning> pin(final String sql) {
+        return PostgresqlWritePinner.pin(sql);
+    }
+
     // [impl -> dsn~statement-nesting-limit-before-parsing~1]
     @Override
     public StatementAnalysis analyze(final String sql, final int maxDepth) {
@@ -69,7 +77,7 @@ public final class PostgresqlStatementAnalyzer implements StatementAnalyzer {
         }
     }
 
-    private static CommonTokenStream tokens(final String sql) {
+    static CommonTokenStream tokens(final String sql) {
         final PostgresqlStatementLexer lexer = new PostgresqlStatementLexer(CharStreams.fromString(sql));
         lexer.removeErrorListeners();
         lexer.addErrorListener(FailingErrorListener.INSTANCE);
@@ -105,7 +113,7 @@ public final class PostgresqlStatementAnalyzer implements StatementAnalyzer {
         return deepest;
     }
 
-    private static PostgresqlStatementParser.ScriptContext parse(final CommonTokenStream tokens) {
+    static PostgresqlStatementParser.ScriptContext parse(final CommonTokenStream tokens) {
         final PostgresqlStatementParser parser = new PostgresqlStatementParser(tokens);
         parser.removeErrorListeners();
         parser.setErrorHandler(new BailErrorStrategy());

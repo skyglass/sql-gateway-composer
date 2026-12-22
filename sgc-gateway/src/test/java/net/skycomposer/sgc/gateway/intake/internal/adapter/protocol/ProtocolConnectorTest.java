@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.ClientStatement;
 import net.skycomposer.sgc.database.spi.ClientStatements;
 import net.skycomposer.sgc.database.spi.ConnectionOpening.Step;
@@ -154,7 +155,9 @@ class ProtocolConnectorTest {
                 Files.readAllBytes(AUTHORITY.serverKeystore()))), Secret.of(AUTHORITY.keystorePassword()));
         this.connector = new ProtocolConnector(this.opener, this.forwarder,
                 new ProtocolGatewayStatements(this.parser, this.declarer, this.lister, mock(AsynchronousOutcomes.class),
-                        mock(LongReadRunnerUseCase.class), mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class)), this.tokenLogins,
+                        mock(LongReadRunnerUseCase.class), mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class),
+                        mock(net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.class)),
+                this.tokenLogins,
                 this.keeper,
                 new TwoByteProtocol(), tls, tls, 0,
                 new ProtocolConnector.Timeouts(Duration.ofSeconds(3), Duration.ofSeconds(30)),
@@ -293,7 +296,8 @@ class ProtocolConnectorTest {
                 Duration.ofMinutes(5), ids -> ids.contains("tx-7")
                         ? List.of(new DeadLetterNotices.Notice("tx-7", "W-SGC-97: tx-7 is a dead letter"))
                         : List.of(), mock(AsynchronousOutcomes.class), mock(LongReadRunnerUseCase.class),
-                mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class));
+                mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class),
+                mock(net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.class));
         assertThat(configured.loginTimeout()).isEqualTo(Duration.ofSeconds(4));
         assertThat(configured.referenceTls().getProtocol()).isEqualTo("TLS");
 
@@ -314,7 +318,7 @@ class ProtocolConnectorTest {
         final ClientStatement read = ClientStatement.unbound("SELECT 1", ClientStatement.Transaction.NONE);
         final StatementForwarderUseCase.Decided passes = new StatementForwarderUseCase.Decided(Optional.empty(),
                 ClientTransaction.none(), Optional.empty());
-        when(this.forwarder.admit(any(), any(), any(), any(), any())).thenReturn(passes);
+        when(this.forwarder.admit(any(), any(), any(), any(), any(), any())).thenReturn(passes);
         when(this.forwarder.awaitOwnWrites(passes, OwnAsynchronousWrites.none())).thenReturn(
                 new StatementForwarderUseCase.Awaiting(passes, OwnAsynchronousWrites.none(),
                         Optional.of("W-SGC-120: not applied yet")));
@@ -358,7 +362,7 @@ class ProtocolConnectorTest {
         final ClientSession session = new ClientSession("rewind-bank", "transfers");
         final ClientStatement unbound = ClientStatement.unbound("INSERT", ClientStatement.Transaction.OPEN);
         final ClientTransaction failed = ClientTransaction.none().fail();
-        when(this.forwarder.admit(unbound, session, TELLER, transfers, ClientTransaction.none()))
+        when(this.forwarder.admit(unbound, session, TELLER, transfers, ClientTransaction.none(), SessionSettings.none()))
                 .thenReturn(new StatementForwarderUseCase.Decided(Optional.of(refused), failed, Optional.empty()));
 
         final ReferenceEndpoint endpoint = new ReferenceEndpoint("rewind-bank", "db", 5432, "bank");

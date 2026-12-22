@@ -309,6 +309,22 @@ RESET ROLE;
 REVOKE SET OPTION FOR ${OWNER} FROM ${DBA}
 ```
 
+A client writes the schema only through the gateway (ADR-154): the DBA grants the writes of a table to a role without
+login, and makes the client a member of it without the role's privileges, so the client cannot write the table
+directly and the gateway is no member of the client's role. Once per server, as the DBA:
+
+<!-- fresh-database-setup:exclusive-schema-writer -->
+```sql
+SET createrole_self_grant = '';
+CREATE ROLE ${WRITER} NOLOGIN;
+GRANT ${WRITER} TO ${ROLE} WITH INHERIT FALSE, SET FALSE
+```
+
+and on each database the role's privileges, with the block `exclusive-schema-grant` below, such as `INSERT, UPDATE` on
+`TABLE bank.transfers` for `bank_writer`. The gateway asks the reference before each write whether the client is such
+a member of a role that holds every privilege the write needs, and refuses any other write with `42501` and
+`E-SGC-166`.
+
 The DBA declares the schema through the gateway afterwards. The gateway refuses the declaration while any other login
 may write the schema, also through a role it may `SET`, and turns a database `deviating` when one may later. A login
 that may act as the apply login itself, such as a DBA who created it with `createrole_self_grant`, holds the gateway's

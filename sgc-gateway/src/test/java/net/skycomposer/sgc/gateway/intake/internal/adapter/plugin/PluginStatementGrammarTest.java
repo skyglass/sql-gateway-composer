@@ -20,6 +20,13 @@ class PluginStatementGrammarTest {
                 .isEqualTo(StatementKind.WRITE);
     }
 
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void itPinsAWriteWithTheProviderOfTheNamedPlugin() {
+        assertThat(new PluginStatementGrammar("postgresql").pin("INSERT INTO s.t VALUES (now())"))
+                .hasValueSatisfying(pinned -> assertThat(pinned.rewritten()).isEqualTo("INSERT INTO s.t VALUES ($1)"));
+    }
+
     @Test
     void theConfiguredGrammarKeepsItsAnalysesAndCountsThem() {
         final SimpleMeterRegistry registry = new SimpleMeterRegistry();

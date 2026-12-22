@@ -25,6 +25,7 @@ class GuardedProviderSessionTest {
         session.setApplicationName("bank-app");
         session.setCurrentSchema("PUBLIC");
         assertThat(session.currentSchema()).isEqualTo("PUBLIC");
+        assertThat(session.settings()).isEqualTo(SessionSettings.none());
         session.setAutocommit(false);
         session.commit();
         session.rollback();

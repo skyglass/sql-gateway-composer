@@ -78,6 +78,11 @@ public final class GuardedProviderSession implements ProviderSession {
     }
 
     @Override
+    public SessionSettings settings() throws ProviderException {
+        return guard(this.session::settings);
+    }
+
+    @Override
     public void setCurrentSchema(final String schema) throws ProviderException {
         guard(() -> {
             this.session.setCurrentSchema(schema);

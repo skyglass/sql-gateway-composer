@@ -2,6 +2,7 @@ package net.skycomposer.sgc.database.spi;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -43,8 +44,23 @@ class SpiDefaultsTest {
         final ClientSessionAccess access = schemas -> new ClientSessionFacts("teller", false, Set.of());
         assertThat(access.roleChanged()).isFalse();
         assertThat(access.keptLogin()).isEmpty();
+        assertThat(access.login()).isEmpty();
+        assertThat(access.settings()).isEqualTo(SessionSettings.none());
+        final ClientStatements statements = (statement, searchPath, role) -> Optional.of(
+                new GatewayAnswer.Refused("0A000", role.login()));
+        assertThat(statements.decide(ClientStatement.unbound("SELECT 1", ClientStatement.Transaction.NONE),
+                SessionSearchPath.of("bank"), SessionRole.of("teller"), SessionSettings.none()))
+                .contains(new GatewayAnswer.Refused("0A000", "teller"));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> access.rows("SELECT 1"))
                 .isInstanceOf(ProviderException.class);
+    }
+
+    @Test
+    void aSessionWhoseProviderDoesNotTrackSettingsHasNone() throws ProviderException {
+        final ProviderSession plain = (ProviderSession) java.lang.reflect.Proxy.newProxyInstance(
+                ProviderSession.class.getClassLoader(), new Class<?>[] {ProviderSession.class},
+                java.lang.reflect.InvocationHandler::invokeDefault);
+        assertThat(plain.settings()).isEqualTo(SessionSettings.none());
     }
 
     @Test
@@ -73,6 +89,8 @@ class SpiDefaultsTest {
             }
         };
         assertThat(catalog.mayWrite(null, "apply", "transfers")).isFalse();
+        assertThat(catalog.writesThroughGateway(null, "teller", RelationName.of("bank", "transfers"), Set.of("INSERT")))
+                .isFalse();
     }
 
     @Test
@@ -90,6 +108,7 @@ class SpiDefaultsTest {
             }
         };
         assertThat(analyzer.analyze("UPDATE transfers.transfer SET amount = 1", 1)).isSameAs(analysis);
+        assertThat(analyzer.pin("UPDATE transfers.transfer SET amount = 1")).isEmpty();
         assertThat(analysis.references()).isEqualTo(StructureReferences.none());
     }
 }

@@ -19,9 +19,11 @@ import net.skycomposer.sgc.database.spi.SessionSearchPath;
 import net.skycomposer.sgc.database.spi.StatementAnalysis;
 import net.skycomposer.sgc.database.spi.StatementKind;
 import net.skycomposer.sgc.database.spi.StatementTooComplexException;
+import net.skycomposer.sgc.database.spi.WritePinning;
 import net.skycomposer.sgc.gateway.AsynchronousWrites;
 import net.skycomposer.sgc.gateway.ClientGrants;
 import net.skycomposer.sgc.gateway.IntakeChecks;
+import net.skycomposer.sgc.gateway.intake.application.port.StatementGrammar;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
 import net.skycomposer.sgc.gateway.intake.domain.ClientTransaction;
 import net.skycomposer.sgc.gateway.intake.domain.OwnAsynchronousWrites;
@@ -105,8 +107,8 @@ class StatementForwarderUseCaseTest {
         return new StatementForwarderUseCase(
                 sql -> new StatementAnalysis(kind, Set.of(RelationName.of(schema, "row"))),
                 this.configurations, (route, schemas) -> schemas.forEach(name -> this.counted.add(route + " " + name)),
-                this.checks, this.grants, this.writes, "reference",
-                Duration.ofMillis(200));
+                this.checks, this.grants, this.writes, (reference, login, table, privileges) -> Optional.of(true),
+                (rule, reference) -> this.counted.add("refused " + rule), "reference", Duration.ofMillis(200));
     }
 
     private static Optional<GatewayAnswer> admit(final StatementForwarderUseCase forwarder, final String sql,
@@ -369,11 +371,44 @@ class StatementForwarderUseCaseTest {
     void aStatementNestedTooDeeplyIsRefusedBeforeItIsRouted() {
         final StatementForwarderUseCase forwarder = new StatementForwarderUseCase(sql -> {
             throw new StatementTooComplexException(201, 200);
-        }, this.configurations, (route, schemas) -> this.counted.add(route.name()), this.checks, this.grants, this.writes, "reference",
-                Duration.ofMillis(200));
+        }, this.configurations, (route, schemas) -> this.counted.add(route.name()), this.checks, this.grants,
+                this.writes, (reference, login, table, privileges) -> Optional.of(true),
+                (rule, reference) -> this.counted.add("refused " + rule), "reference", Duration.ofMillis(200));
         assertThat(admit(forwarder, "any", new ClientSession("rewind-bank", "public"), PUBLIC))
                 .contains(new GatewayAnswer.Refused("54001", "E-SGC-89: deeper than 200"));
         assertThat(this.counted).isEmpty();
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void aWriteIntoAnExclusiveSchemaIsRefusedByTheFirstRuleItBreaksAndTheRefusalIsCounted() {
+        this.configurations.save(new SchemaConfiguration("bank", SchemaMode.EXCLUSIVE_REPLICABLE, "rewind-bank"), "dba");
+        final RelationName transfers = RelationName.of("bank", "transfers");
+        final List<Optional<WritePinning>> pins = new ArrayList<>(List.of(Optional.empty(),
+                Optional.of(WritePinning.pinned("INSERT", List.of(), transfers, Set.of("INSERT")))));
+        final List<Optional<Boolean>> answers = new ArrayList<>(List.of(Optional.of(false), Optional.of(true)));
+        final StatementForwarderUseCase forwarder = new StatementForwarderUseCase(new StatementGrammar() {
+            @Override
+            public StatementAnalysis analyze(final String sql) {
+                return new StatementAnalysis(StatementKind.WRITE, Set.of(transfers));
+            }
+
+            @Override
+            public Optional<WritePinning> pin(final String sql) {
+                return pins.size() > 1 ? pins.removeFirst() : pins.getFirst();
+            }
+        }, this.configurations, (route, schemas) -> { }, this.checks, this.grants, this.writes,
+                (reference, login, table, privileges) -> answers.size() > 1 ? answers.removeFirst() : answers.getFirst(),
+                (rule, reference) -> this.counted.add("refused " + rule), "reference", Duration.ofMillis(200));
+        final ClientSession bank = new ClientSession("rewind-bank", "bank");
+        final SessionSearchPath path = SessionSearchPath.of("bank");
+        assertThat(admit(forwarder, "INSERT", bank, path)).hasValueSatisfying(answer -> assertThat(
+                ((GatewayAnswer.Refused) answer).message()).startsWith("E-SGC-165:"));
+        assertThat(admit(forwarder, "INSERT", bank, path)).hasValueSatisfying(answer -> assertThat(
+                ((GatewayAnswer.Refused) answer).sqlState()).isEqualTo("42501"));
+        assertThat(admit(forwarder, "INSERT", bank, path)).hasValueSatisfying(answer -> assertThat(
+                ((GatewayAnswer.Refused) answer).message()).startsWith("E-SGC-20:"));
+        assertThat(this.counted).containsExactly("refused E-SGC-165", "refused E-SGC-166");
     }
 
     @Test

@@ -28,6 +28,7 @@ import net.skycomposer.sgc.database.spi.ResultColumn;
 import net.skycomposer.sgc.database.spi.SessionLease;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.StatementResult;
 
 /**
@@ -48,6 +49,33 @@ class NeutralSessionDecisionsTest {
         when(this.provider.currentSchema()).thenReturn("transfers");
         this.session = new NeutralSession(this.provider, this.lease, new CompletableFuture<>(),
                 new NeutralSession.Decisions(this.decisions, SessionRole.of("teller")));
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void handsTheProvidersSettingsToTheDecisionsAndNoneWhenTheDatabaseCannotTell() throws ProviderException {
+        final SessionSettings utc = SessionSettings.of(java.util.Map.of("TimeZone", "UTC"));
+        when(this.provider.settings()).thenReturn(utc).thenThrow(new ProviderException("08006", "gone", null));
+        when(this.provider.execute("SELECT 1")).thenReturn(new StatementResult.UpdateCount(0));
+        this.session.execute("SELECT 1", 10);
+        this.session.execute("SELECT 1", 10);
+        assertThat(this.decisions.settings).containsExactly(utc, SessionSettings.none());
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void theGatewaysOwnStatementsSeeTheSessionsLoginAndSettings() throws ProviderException {
+        final SessionSettings utc = SessionSettings.of(java.util.Map.of("TimeZone", "UTC"));
+        when(this.provider.settings()).thenReturn(utc);
+        final List<String> seen = new ArrayList<>();
+        final NeutralSession own = new NeutralSession(this.provider, this.lease, new CompletableFuture<>(),
+                new NeutralSession.Decisions(this.decisions, SessionRole.of("teller"), (statement, schema, access) -> {
+                    seen.add(access.login().orElseThrow() + " " + access.settings().text());
+                    return Optional.of(new GatewayAnswer.Rows(List.of("route"), List.of(List.of("REPLICATE")),
+                            "SELECT 1"));
+                }, Optional.empty()));
+        own.execute("/* sgc: preview */ INSERT INTO bank.t VALUES (now())", 10);
+        assertThat(seen).containsExactly("teller TimeZone=UTC");
     }
 
     // [utest -> dsn~write-mode-chosen-per-transaction~1]
@@ -300,11 +328,20 @@ class NeutralSessionDecisionsTest {
             }
         }
 
+        private final List<SessionSettings> settings = new ArrayList<>();
+
         @Override
         public Optional<GatewayAnswer> decide(final ClientStatement statement, final SessionSearchPath searchPath,
                 final SessionRole role) {
             this.asked.add(new Decided(statement, searchPath, role));
             return this.answers.isEmpty() ? Optional.empty() : this.answers.poll();
+        }
+
+        @Override
+        public Optional<GatewayAnswer> decide(final ClientStatement statement, final SessionSearchPath searchPath,
+                final SessionRole role, final SessionSettings given) {
+            this.settings.add(given);
+            return decide(statement, searchPath, role);
         }
 
         @Override

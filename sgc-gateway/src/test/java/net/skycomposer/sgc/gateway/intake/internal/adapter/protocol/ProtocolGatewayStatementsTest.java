@@ -43,8 +43,10 @@ class ProtocolGatewayStatementsTest {
     private final LongReadRunnerUseCase longReads = mock(LongReadRunnerUseCase.class);
     private final net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase exclusive = mock(
             net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class);
+    private final net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase pinner = mock(
+            net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.class);
     private final ProtocolGatewayStatements statements = new ProtocolGatewayStatements(this.parser, this.declarer,
-            this.lister, this.outcomes, this.longReads, this.exclusive);
+            this.lister, this.outcomes, this.longReads, this.exclusive, this.pinner);
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test
@@ -57,6 +59,20 @@ class ProtocolGatewayStatementsTest {
         assertThat(this.statements.describe("CREATE GATEWAY nonsense")).isEmpty();
         when(this.parser.mayBeGatewayStatement("SELECT 1")).thenReturn(false);
         assertThat(this.statements.describe("SELECT 1")).isEmpty();
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void describesAndAnswersAPreviewWithThePinner() {
+        when(this.parser.mayBeGatewayStatement(any())).thenReturn(true);
+        when(this.parser.parse("preview")).thenReturn(Optional.of(new GatewayStatement.Preview("DELETE FROM bank.t")));
+        final GatewayAnswer rows = new GatewayAnswer.Rows(
+                net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.PREVIEW_COLUMNS,
+                List.of(), "SELECT 1");
+        when(this.pinner.preview("DELETE FROM bank.t", SESSION, this.access)).thenReturn(rows);
+        assertThat(this.statements.describe("preview")).contains(
+                net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.PREVIEW_COLUMNS);
+        assertThat(this.statements.answer("preview", SESSION, this.access)).contains(rows);
     }
 
     // [utest -> dsn~buffered-asynchronous-writes~1]

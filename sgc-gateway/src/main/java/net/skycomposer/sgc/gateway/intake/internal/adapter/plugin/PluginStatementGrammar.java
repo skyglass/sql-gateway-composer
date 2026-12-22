@@ -1,5 +1,6 @@
 package net.skycomposer.sgc.gateway.intake.internal.adapter.plugin;
 
+import java.util.Optional;
 import java.util.ServiceLoader;
 
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import net.skycomposer.sgc.database.spi.StatementAnalysis;
 import net.skycomposer.sgc.database.spi.StatementAnalyzer;
+import net.skycomposer.sgc.database.spi.WritePinning;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.intake.application.port.StatementGrammar;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -68,5 +70,10 @@ class PluginStatementGrammar implements StatementGrammar {
     @Override
     public StatementAnalysis analyze(final String sql) {
         return this.cache.analysis(sql, () -> this.analyzer.analyze(sql, this.maxDepth));
+    }
+
+    @Override
+    public Optional<WritePinning> pin(final String sql) {
+        return this.analyzer.pin(sql);
     }
 }

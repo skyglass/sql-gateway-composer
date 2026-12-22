@@ -6,7 +6,8 @@ The user guide grows with each issue and gets a ten-minute path per persona with
 * **Developers:** annotate or specify your aggregates, add `sgc-composer` as an annotation processor with
   `-Asgc.database=postgresql`, and use the generated repositories. Choose per transaction whether a write is answered
   by the database or once it is durable, from Java, Python, or Go:
-  [Write synchronously or asynchronously](write-synchronously-or-asynchronously.md).
+  [Write synchronously or asynchronously](write-synchronously-or-asynchronously.md). Preview how the gateway keeps a
+  write into an exclusive schema the same on every database: [Write an exclusive schema](write-an-exclusive-schema.md).
 * **DBAs:** the setup SQL of roles, grants, and schemas for the gateway and its clients, and the settings of managed
   PostgreSQL, in [Set up the database](set-up-the-database.md); token logins in
   [Log in with an OpenID token](log-in-with-an-openid-token.md).

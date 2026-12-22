@@ -117,6 +117,15 @@ public interface ProviderSession extends AutoCloseable {
                 .toString(), null);
     }
 
+    /**
+     * @return the session's settings that change how the database turns values into text, which a pinned write keeps
+     *         (ADR-214); none when the provider does not track them
+     * @throws ProviderException when the database cannot answer
+     */
+    default SessionSettings settings() throws ProviderException {
+        return SessionSettings.none();
+    }
+
     /** @throws ProviderException when the database refuses the commit */
     void commit() throws ProviderException;
 

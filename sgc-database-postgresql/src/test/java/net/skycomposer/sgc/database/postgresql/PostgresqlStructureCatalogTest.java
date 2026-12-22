@@ -14,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import net.skycomposer.sgc.database.spi.ProviderSession;
+import net.skycomposer.sgc.database.spi.RelationName;
 import net.skycomposer.sgc.database.spi.ResultColumn;
 import net.skycomposer.sgc.database.spi.ResultRows;
 import net.skycomposer.sgc.database.spi.StructureCatalog.ColumnType;
@@ -126,6 +127,20 @@ class PostgresqlStructureCatalogTest {
         assertThat(this.catalog.mayWrite(answering(Map.of("has_schema_privilege", List.of(List.of(1)))), "apply",
                 "transfers")).isTrue();
         assertThat(this.catalog.mayWrite(answering(Map.of()), "apply", "transfers")).isFalse();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void readsWhetherALoginWritesATableOnlyThroughTheGateway() throws Exception {
+        final ProviderSession member = answering(Map.of("NOT m.set_option", List.of(List.of(1))));
+        final RelationName table = RelationName.of("bank", "transfers");
+        assertThat(this.catalog.writesThroughGateway(member, "teller", table, Set.of("INSERT", "UPDATE"))).isTrue();
+        assertThat(this.catalog.writesThroughGateway(answering(Map.of()), "teller", table, Set.of("INSERT")))
+                .isFalse();
+        assertThat(this.catalog.writesThroughGateway(member, "teller", RelationName.of(null, "transfers"),
+                Set.of("INSERT"))).isFalse();
+        assertThat(this.catalog.writesThroughGateway(member, "teller", table, Set.of())).isFalse();
+        assertThat(this.catalog.writesThroughGateway(member, "teller", table, Set.of("TRUNCATE"))).isFalse();
     }
 
     @Test
