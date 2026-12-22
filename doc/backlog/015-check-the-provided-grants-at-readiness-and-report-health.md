@@ -21,6 +21,9 @@ Readiness reports the grants of `bank_app` and `payments_feed`.
 
 ## Acceptance Criteria
 
+* The databases of every exclusive replicable virtual schema are inspected by a leader job at a configured interval,
+  which records each database's state in `sgc_gateway_schema_database`; readiness reads the stored states and runs no
+  catalog query of its own (ADR-52, maintainer, 2026-12-22, plan review of the GH-104 merge).
 * The scenarios of `grant-readiness-checker` and `health-reporter` pass.
 * The demo slice's documents or generated artifacts exist and are traced.
 

@@ -103,7 +103,7 @@ written (creating `accounts` moved to `commit-writes-to-the-transaction-log-and-
       context's glossary.
 - [x] Write the statements, the declaration row with its per-database state, the grant check, and the status view.
 - [x] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
 
 ## Trace Targets
 

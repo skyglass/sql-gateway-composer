@@ -82,6 +82,6 @@ Needs: dsn
   `let-the-database-bound-what-a-compromised-gateway-can-do`, and `harden-and-isolate-gateway-instances` own them
   (maintainer, 2026-12-10).
 * Residual: a login that may act as an apply login writes an exclusive replicable virtual schema unnoticed until the
-  change capture of `detect-direct-writes-by-the-mark-of-the-gateways-own-commits` sees the write.
+  change capture of `refuse-direct-writes-to-an-exclusive-replicable-virtual-schema` (ADR-212) sees the write.
 * Residual: while a session is open, a compromised instance reads its data and acts with its client's rights; only
   encryption by the client application itself, of values the gateway need not read, would hide them.
