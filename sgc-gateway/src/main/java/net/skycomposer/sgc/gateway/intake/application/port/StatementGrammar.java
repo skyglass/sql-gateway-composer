@@ -1,8 +1,11 @@
 package net.skycomposer.sgc.gateway.intake.application.port;
 
+import java.util.Optional;
+
 import org.jmolecules.architecture.hexagonal.Port;
 
 import net.skycomposer.sgc.database.spi.StatementAnalysis;
+import net.skycomposer.sgc.database.spi.WritePinning;
 
 /**
  * The grammar of the reference database, which analyzes a statement (ADR-178).
@@ -16,4 +19,12 @@ public interface StatementGrammar {
      *                                                                          of {@code sgc.gateway.intake.max-expression-depth}
      */
     StatementAnalysis analyze(String sql);
+
+    /**
+     * @param sql one write
+     * @return its rewrite into slots or its refusal (ADR-214); empty when the grammar cannot pin it
+     */
+    default Optional<WritePinning> pin(final String sql) {
+        return Optional.empty();
+    }
 }

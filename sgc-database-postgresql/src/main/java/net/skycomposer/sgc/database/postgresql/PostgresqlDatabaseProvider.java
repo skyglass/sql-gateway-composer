@@ -21,6 +21,7 @@ import net.skycomposer.sgc.database.spi.ProviderEndpoint;
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.database.spi.ProviderSession;
 import net.skycomposer.sgc.database.spi.ResultTables;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.ReferenceEndpoint;
 import net.skycomposer.sgc.database.spi.SqlDialect;
 import net.skycomposer.sgc.database.spi.StatementAnalyzer;
@@ -54,7 +55,26 @@ public final class PostgresqlDatabaseProvider implements DatabaseProvider {
     public ProviderSession open(final ProviderEndpoint endpoint, final LoginCredentials login)
             throws ProviderException {
         final PostgresqlLogApplier.Connected connected = connect(endpoint, login);
-        return new JdbcProviderSession(connected.connection(), connected.release(), ZONED_TYPE_NAMES);
+        return new JdbcProviderSession(connected.connection(), connected.release(), ZONED_TYPE_NAMES,
+                PostgresqlDatabaseProvider::settings);
+    }
+
+    /**
+     * @param connection a session's connection
+     * @return the settings a pinned write keeps, as PostgreSQL reported them to the driver (ADR-214)
+     * @throws SQLException when the connection is not PostgreSQL's driver's
+     */
+    // [impl -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    static SessionSettings settings(final Connection connection) throws SQLException {
+        final java.util.Map<String, String> reported = connection.unwrap(org.postgresql.PGConnection.class)
+                .getParameterStatuses();
+        final java.util.Map<String, String> kept = new java.util.TreeMap<>();
+        for (final String name : PostgresqlSessionRelay.SETTINGS) {
+            if (reported.get(name) != null) {
+                kept.put(name, reported.get(name));
+            }
+        }
+        return SessionSettings.of(kept);
     }
 
     private static PostgresqlLogApplier.Connected connect(final ProviderEndpoint endpoint,

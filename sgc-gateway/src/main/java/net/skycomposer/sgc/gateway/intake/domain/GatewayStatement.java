@@ -57,6 +57,20 @@ public sealed interface GatewayStatement {
         }
     }
 
+    /**
+     * A write sent with the leading marker {@code /* sgc: preview *}{@code /}, which the gateway answers with how it would
+     * take the write, and neither runs nor keeps (ADR-214).
+     *
+     * @param write the write, without the marker
+     */
+    @ValueObject
+    record Preview(String write) implements GatewayStatement {
+        /** Validates the statement. */
+        public Preview {
+            Objects.requireNonNull(write, "write");
+        }
+    }
+
     /** {@code SHOW GATEWAY SCHEMAS}. */
     @ValueObject
     record ListDeclarations() implements GatewayStatement {

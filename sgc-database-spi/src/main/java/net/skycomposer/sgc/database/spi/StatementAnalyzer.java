@@ -1,5 +1,7 @@
 package net.skycomposer.sgc.database.spi;
 
+import java.util.Optional;
+
 /**
  * The analysis of one database's statements with the plugin's own grammar, which the gateway finds by its name with
  * {@link java.util.ServiceLoader} (ADR-178). A statement outside the grammar is {@link StatementKind#UNRECOGNIZED},
@@ -28,5 +30,16 @@ public interface StatementAnalyzer {
      */
     default StatementAnalysis analyze(final String sql, final int maxDepth) {
         return analyze(sql);
+    }
+
+    /**
+     * Rewrites one write so that every database applies the same values (ADR-214): each value that would differ per
+     * database becomes a slot, and what cannot be kept the same is refused.
+     *
+     * @param sql one write, without the gateway's leading marker
+     * @return its rewrite or its refusal; empty when the grammar cannot pin writes, or the statement is no single write
+     */
+    default Optional<WritePinning> pin(final String sql) {
+        return Optional.empty();
     }
 }

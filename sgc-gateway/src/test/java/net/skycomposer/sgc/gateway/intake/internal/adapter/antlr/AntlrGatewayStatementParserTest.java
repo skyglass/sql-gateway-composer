@@ -30,6 +30,15 @@ class AntlrGatewayStatementParserTest {
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test
+    void recognizesAWriteWithThePreviewMarkerAndKeepsTheWriteWithoutIt() {
+        assertThat(this.parser.mayBeGatewayStatement("  /*sgc:  PREVIEW */ INSERT INTO bank.t VALUES (1)")).isTrue();
+        assertThat(this.parser.parse("/* sgc: preview */\n INSERT INTO bank.t VALUES (now()) "))
+                .contains(new GatewayStatement.Preview("INSERT INTO bank.t VALUES (now())"));
+        assertThat(this.parser.parse("/* sgc: async */ INSERT INTO bank.t VALUES (1)")).isEmpty();
+    }
+
+    // [utest -> dsn~antlr-grammar-for-extension-statements~1]
+    @Test
     void recognizesARemovedDeclarationWithItsDatabaseAndReference() {
         assertThat(this.parser.parse("create gateway schema Accounts using PostgreSQL at \"rewind-bank\";"))
                 .contains(new GatewayStatement.Removed("CREATE GATEWAY SCHEMA"));

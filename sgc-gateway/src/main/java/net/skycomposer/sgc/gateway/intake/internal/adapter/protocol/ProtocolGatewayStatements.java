@@ -13,6 +13,7 @@ import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParse
 import net.skycomposer.sgc.gateway.intake.application.port.SessionAccess;
 import net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
@@ -39,11 +40,15 @@ final class ProtocolGatewayStatements {
     private final AsynchronousOutcomes outcomes;
     private final LongReadRunnerUseCase longReads;
     private final ExclusiveSchemaDeclarerUseCase exclusive;
+    private final ReplicatedWritePinnerUseCase pinner;
 
+    @SuppressWarnings("java:S107") // one use case each
     ProtocolGatewayStatements(final GatewayStatementParser parser, final SchemaDeclarerUseCase declarer,
             final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes,
-            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive) {
+            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive,
+            final ReplicatedWritePinnerUseCase pinner) {
         this.exclusive = exclusive;
+        this.pinner = pinner;
         this.parser = parser;
         this.declarer = declarer;
         this.lister = lister;
@@ -65,6 +70,7 @@ final class ProtocolGatewayStatements {
                     case GatewayStatement.ShowQueryStatus _ -> LongReadRunnerUseCase.STATUS_COLUMNS;
                     case GatewayStatement.FetchQueryResult fetched -> this.longReads.resultColumns(fetched.queryId());
                     case GatewayStatement.CancelQuery _ -> List.of("cancel_query");
+                    case GatewayStatement.Preview _ -> ReplicatedWritePinnerUseCase.PREVIEW_COLUMNS;
                 });
     }
 
@@ -89,6 +95,7 @@ final class ProtocolGatewayStatements {
             case final GatewayStatement.ShowQueryStatus shown -> this.longReads.status(shown, access);
             case final GatewayStatement.FetchQueryResult fetched -> this.longReads.result(fetched, access);
             case final GatewayStatement.CancelQuery cancelled -> this.longReads.cancel(cancelled, access);
+            case final GatewayStatement.Preview preview -> this.pinner.preview(preview.write(), session, access);
         });
     }
 

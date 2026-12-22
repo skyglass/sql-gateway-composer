@@ -40,6 +40,13 @@ public final class CapturedLog implements AutoCloseable {
         }
     }
 
+    /** @return every message logged, in order */
+    public List<String> messages() {
+        synchronized (this.events) {
+            return this.events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        }
+    }
+
     @Override
     public void close() {
         this.logger.detachAppender(this.events);

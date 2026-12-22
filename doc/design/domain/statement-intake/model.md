@@ -28,7 +28,8 @@ session; the declaration is a row of `sgc_gateway_schema` with one row per datab
 
 **Pinned write** (value object): a write into an exclusive replicable virtual schema as intake decided it, from the
 database provider's rewrite (ADR-214): its rewritten text with a typed slot per pinned value, the pinned values in slot
-order, the session's settings, and its route; or the refusal of what cannot be kept the same, with its rule. Every clock
+order, the table it writes with the privileges it needs, its route, and the session's settings; or the refusal of what
+cannot be kept the same, with its rule (`dom~replicated-write-pinner-domain-service~1`). Every clock
 function of one transaction shares the slot of its acceptance time; a preview answers it as one row
 (`keep-replicated-writes-the-same-on-every-database`, maintainer, 2026-12-22, start of GH-106).
 
@@ -82,9 +83,11 @@ cancels it; the rules live in the entity (ADR-19).
 | DatabaseState | `net.skycomposer.sgc.gateway.intake.domain.DatabaseState` | IMPLEMENTED | READY, UNREACHABLE, DEVIATING |
 | ExclusiveDeclaration | `net.skycomposer.sgc.gateway.intake.domain.ExclusiveDeclaration` | IMPLEMENTED | declared (states per database, warnings), refused |
 | ExclusiveSchemaDeclarer | `net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase` | IMPLEMENTED | declare, end, check readiness |
-| PinnedWrite | `net.skycomposer.sgc.gateway.intake.domain.PinnedWrite` | PLANNED | rewritten statement, pinned values, session settings, route, refusal |
-| PinnedValue | `net.skycomposer.sgc.gateway.intake.domain.PinnedValue` | PLANNED | slot, kind, what it replaces, session value |
-| ReplicatedWritePinner | `net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase` | PLANNED | pin, preview |
+| PinnedWrite | `net.skycomposer.sgc.gateway.intake.domain.PinnedWrite` | IMPLEMENTED | rewritten statement, pinned values, table, privileges, route, session settings |
+| PinnedValue | `net.skycomposer.sgc.gateway.intake.domain.PinnedValue` | IMPLEMENTED | slot, kind, what it replaces, session value |
+| PinDecision | `net.skycomposer.sgc.gateway.intake.domain.PinDecision` | IMPLEMENTED | pinned write, or refusal with its rule |
+| ReplicatedWritePinnerDomainService | `net.skycomposer.sgc.gateway.intake.domain.ReplicatedWritePinnerDomainService` | IMPLEMENTED | decide, authorize |
+| ReplicatedWritePinner | `net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase` | IMPLEMENTED | preview |
 | ProtocolSessions | `net.skycomposer.sgc.gateway.intake.domain.ProtocolSessions` | IMPLEMENTED | open sessions and drain start, held by the keeper |
 | ProtocolSessionKeeper | `net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase` | IMPLEMENTED | lease, drain, end due, resume |
 | NeutralProtocolAdmission | `net.skycomposer.sgc.gateway.intake.domain.NeutralProtocolAdmission` | IMPLEMENTED | allowed origins and served protocol versions |

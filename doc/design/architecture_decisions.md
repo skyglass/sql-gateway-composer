@@ -2898,7 +2898,10 @@ follow a transaction log that only the gateway writes (maintainer, 2026-12-07):
   write privilege on it or its tables, or may take a role that does; a login that may act as the apply login itself,
   such as the DBA who created it, holds the gateway's own power and is not counted (maintainer, 2026-12-20,
   `thrt~a-login-that-may-act-as-the-apply-login-writes-an-exclusive-schema~1`).
-* **Authorization.** The client's own login reaches PostgreSQL (ADR-145); the credentials of the source catalog and of
+* **Authorization.** The client's own login reaches PostgreSQL (ADR-145). A client may write the schema through the
+  gateway when its login is a member, without `SET` and `INHERIT`, of a role that holds the write's privilege on the
+  table, such as `bank_writer`; such a member cannot write the schema directly, so it is no other writer, and the
+  database's grants still decide (maintainer, 2026-12-22, GH-106: "confirm all"). The credentials of the source catalog and of
   the log's storage are secret references read from Vault (ADR-137).
 
 Considered and rejected: the gateway as catalog of the customer's own tables and the customer's catalog as the log
@@ -3186,11 +3189,19 @@ Considered and rejected: rewriting in the core, which would tie it to PostgreSQL
 row images the gateway does not have before the log; a separate preview statement, which drivers would have to send
 differently from the write.
 
-Status: proposed
+The PostgreSQL provider rewrites through the token stream of its intake grammar and pins only functions of
+`pg_catalog` on its lists; any other function is refused (`E-PG-20`). A session value takes the client's own login and
+schema; the session's `TimeZone`, `DateStyle`, and `IntervalStyle` are tracked by the session relay. A refusal is
+counted as `sgc.intake.refused{check=<rule>}` and logged with the gateway's version (GH-106).
+
+Status: draft
 
 Covers:
 - `req~keep-replicated-writes-the-same-on-every-database~1`
 - `constr~database-neutral-core~1`
+- `thrt~a-preview-shows-more-than-the-write-would~1`
+
+Needs: impl, utest
 
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`

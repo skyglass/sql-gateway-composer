@@ -12,7 +12,9 @@ and keeps the session's `TimeZone`, `DateStyle`, and `IntervalStyle` with it. A 
 per-row value in a set-based write, a per-call clock (`clock_timestamp()`, `timeofday()`), a function off the list it
 can pin, a read of a relation outside the schema, or a statement outside the grammar, is refused at intake with its
 error code and mitigation, and nothing is kept; every refusal is logged with its rule and the gateway's version and
-counted by rule. A client previews a write with the marker `/* sgc: preview */`: the gateway answers one row with the
+counted by rule. A client may write the schema through the gateway when its login is a member, without the role's privileges, of a
+role that holds the write's privilege on the table; any other write is refused with SQLSTATE `42501` before it is
+pinned. A client previews a write with the marker `/* sgc: preview */`: the gateway answers one row with the
 write's route, its refusal, its rewritten text, its pinned values, and the session's settings, and runs and keeps
 nothing; a preview is refused when the write itself would be.
 
@@ -21,4 +23,4 @@ Status: proposed
 Covers:
 - `feat~statement-intake~1`
 
-Needs: scn, dsn
+Needs: scn, dsn, thrt

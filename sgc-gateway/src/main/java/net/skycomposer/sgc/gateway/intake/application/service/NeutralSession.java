@@ -27,6 +27,7 @@ import net.skycomposer.sgc.database.spi.ResultRows;
 import net.skycomposer.sgc.database.spi.SessionLease;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.StatementResult;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.intake.domain.NeutralProtocolAdmission;
@@ -488,7 +489,16 @@ public final class NeutralSession implements AutoCloseable {
         if (this.decisions == PASSES) {
             return Optional.empty();
         }
-        return this.decisions.decide(statement, searchPath(), role());
+        return this.decisions.decide(statement, searchPath(), role(), settings());
+    }
+
+    /** @return the session's settings, as its provider tracks them; none when the database cannot tell */
+    private SessionSettings settings() {
+        try {
+            return this.session.settings();
+        } catch (final ProviderException _) {
+            return SessionSettings.none();
+        }
     }
 
     /**
@@ -575,6 +585,16 @@ public final class NeutralSession implements AutoCloseable {
         @Override
         public Optional<LoginCredentials> keptLogin() {
             return NeutralSession.this.kept;
+        }
+
+        @Override
+        public Optional<String> login() {
+            return Optional.of(NeutralSession.this.login.login());
+        }
+
+        @Override
+        public SessionSettings settings() {
+            return NeutralSession.this.settings();
         }
 
         @Override

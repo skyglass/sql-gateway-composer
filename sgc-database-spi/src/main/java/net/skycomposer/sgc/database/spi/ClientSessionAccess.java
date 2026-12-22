@@ -17,6 +17,16 @@ public interface ClientSessionAccess {
      */
     ClientSessionFacts facts(Set<String> schemas);
 
+    /** @return the role the client logged in as; empty when the plugin does not keep it */
+    default Optional<String> login() {
+        return Optional.empty();
+    }
+
+    /** @return the session's settings that change how values become text, which a pinned write keeps (ADR-214) */
+    default SessionSettings settings() {
+        return SessionSettings.none();
+    }
+
     /** @return whether the session ran {@code SET ROLE} or {@code SET SESSION AUTHORIZATION} since its login */
     default boolean roleChanged() {
         return false;

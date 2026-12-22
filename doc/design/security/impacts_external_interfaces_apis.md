@@ -70,6 +70,19 @@ Covers:
 
 Needs: dsn
 
+`thrt~a-preview-shows-more-than-the-write-would~1`
+
+A client sends writes into an exclusive replicable virtual schema with the marker `/* sgc: preview */` to learn what
+the write itself would not tell it: whether another login may write a table, or another session's values and
+settings. Found in the planning of GH-106 (2026-12-22).
+
+Status: proposed
+
+Covers:
+- `req~keep-replicated-writes-the-same-on-every-database~1`
+
+Needs: dsn
+
 ## Required Controls
 
 * a password client changes only the host, the trusted CA, and `channel_binding=disable`, because the gateway presents a
@@ -85,6 +98,7 @@ Needs: dsn
 | `thrt~channel-binding-is-downgraded~1` | ADR-161 `dsn~database-certificate-at-the-gateway~1` |
 | `thrt~a-web-page-opens-the-gateways-websocket~1` | ADR-185 `dsn~websocket-handshake-refuses-browser-origins~1` |
 | `thrt~a-client-names-a-host-outside-the-gateways-certificate~1` | ADR-192 `dsn~websocket-connector-serves-any-host-name~1` |
+| `thrt~a-preview-shows-more-than-the-write-would~1` | ADR-214 `dsn~provider-rewrites-writes-into-typed-slots~1`: a preview passes every check the write passes and is refused the same way, and it shows only the client's own login, schema, and settings; ADR-154 `dsn~exclusive-replicable-virtual-schemas~1`: the gateway answers only whether the client's own login may write the table |
 | `thrt~another-client-fences-a-producer~1` | ADR-149 `dsn~buffered-asynchronous-writes~1`: a producer session belongs to the role that writes, so another role names another producer; the refusals name only the producer and the expected number; the group keeps at most 100,000 sessions |
 | `thrt~a-reused-idempotency-key-reveals-another-transaction~1` | ADR-149 `dsn~buffered-asynchronous-writes~1`: the digest covers the role, the refusal (`E-SGC-131`) names the key only, and `SHOW GATEWAY OUTCOME` answers a key only to the role that wrote it, and a transaction ID only to a role that may use its schema |
 

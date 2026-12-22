@@ -36,6 +36,7 @@ import net.skycomposer.sgc.database.spi.ReferenceEndpoint;
 import net.skycomposer.sgc.database.spi.SessionLease;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.PasswordAdmission;
 import net.skycomposer.sgc.database.spi.TokenAdmission;
 import net.skycomposer.sgc.database.spi.TokenLogins;
@@ -51,6 +52,7 @@ import net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDec
 import net.skycomposer.sgc.gateway.intake.application.service.LongReadRunnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ClientSessionOpenerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaDeclarerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.SchemaListerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.StatementForwarderUseCase;
@@ -105,8 +107,10 @@ class ProtocolConnector implements JettyServerCustomizer, ProtocolSession {
             @Value("${sgc.gateway.protocol.login-timeout:10s}") final Duration loginTimeout,
             @Value("${sgc.gateway.protocol.idle-timeout:1h}") final Duration idleTimeout,
             final DeadLetterNotices deadLetters, final AsynchronousOutcomes outcomes,
-            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive) {
-        this(opener, forwarder, new ProtocolGatewayStatements(parser, declarer, lister, outcomes, longReads, exclusive),
+            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive,
+            final ReplicatedWritePinnerUseCase pinner) {
+        this(opener, forwarder, new ProtocolGatewayStatements(parser, declarer, lister, outcomes, longReads, exclusive,
+                pinner),
                 tokenLogins, keeper, plugin(database, ServiceLoader.load(WireProtocolServer.class)),
                 ProtocolTls.server(secrets.read(SecretReference.parse(keystore)),
                         secrets.read(SecretReference.parse(keystorePassword))),
@@ -271,10 +275,16 @@ class ProtocolConnector implements JettyServerCustomizer, ProtocolSession {
         @Override
         public Optional<GatewayAnswer> decide(final ClientStatement statement, final SessionSearchPath searchPath,
                 final SessionRole role) {
+            return decide(statement, searchPath, role, SessionSettings.none());
+        }
+
+        @Override
+        public Optional<GatewayAnswer> decide(final ClientStatement statement, final SessionSearchPath searchPath,
+                final SessionRole role, final SessionSettings settings) {
             final ClientSession session = new ClientSession(this.reference, searchPath.schema());
             final StatementForwarderUseCase.Decided admitted = statement.parameters().isPresent()
                     ? this.forwarder.buffer(statement, session, role, searchPath, this.transaction)
-                    : this.forwarder.admit(statement, session, role, searchPath, this.transaction);
+                    : this.forwarder.admit(statement, session, role, searchPath, this.transaction, settings);
             final StatementForwarderUseCase.Awaiting awaited = this.forwarder.awaitOwnWrites(admitted, this.own);
             final StatementForwarderUseCase.Decided decided = awaited.decided();
             this.own = awaited.own();

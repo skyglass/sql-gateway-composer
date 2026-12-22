@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
 
 class PostgresqlSessionSearchPathTest {
+
     @Test
     void readsTheSchemaAndTheWholeSearchPath() {
         final SessionSearchPath path = PostgresqlSessionRelay.searchPath(List.of("public", "pg_temp_3,pg_catalog,public"));

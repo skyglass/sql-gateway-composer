@@ -29,11 +29,16 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
     private static final Pattern GATEWAY_STATEMENT = Pattern.compile(
             "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern PREVIEW = Pattern.compile("\\s*+/\\*\\s*+sgc:\\s*+preview\\s*+\\*/",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern EXCLUSIVE_STATEMENT = Pattern.compile(
             "(?:CREATE|DROP)\\s++EXCLUSIVE\\s++REPLICABLE\\b", Pattern.CASE_INSENSITIVE);
 
     @Override
     public boolean mayBeGatewayStatement(final String statement) {
+        if (PREVIEW.matcher(statement).lookingAt()) {
+            return true;
+        }
         final int start = start(statement);
         return GATEWAY_STATEMENT.matcher(statement).region(start, statement.length()).lookingAt()
                 || EXCLUSIVE_STATEMENT.matcher(statement).region(start, statement.length()).lookingAt();
@@ -68,6 +73,10 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
     public Optional<GatewayStatement> parse(final String statement) {
         if (!mayBeGatewayStatement(statement)) {
             return Optional.empty();
+        }
+        final java.util.regex.Matcher preview = PREVIEW.matcher(statement);
+        if (preview.lookingAt()) {
+            return Optional.of(new GatewayStatement.Preview(statement.substring(preview.end()).strip()));
         }
         final GatewayStatementsLexer lexer = new GatewayStatementsLexer(CharStreams.fromString(statement));
         final GatewayStatementsParser parser = new GatewayStatementsParser(new CommonTokenStream(lexer));

@@ -60,6 +60,23 @@ public interface StructureCatalog {
     }
 
     /**
+     * Whether a client may write a table of an exclusive replicable virtual schema through the gateway (ADR-154): its
+     * login is a direct member, without the role's privileges, of a role that holds every privilege the write needs on
+     * the table.
+     *
+     * @param session    a session of the catalog login
+     * @param login      the client's own login
+     * @param table      the table the write changes, with its schema
+     * @param privileges the privileges the write needs, such as {@code INSERT}
+     * @return whether the client may write it; {@code false} when the provider cannot tell
+     * @throws ProviderException when the database cannot answer
+     */
+    default boolean writesThroughGateway(final ProviderSession session, final String login, final RelationName table,
+            final Set<String> privileges) throws ProviderException {
+        return false;
+    }
+
+    /**
      * Who may write a schema, for its exclusive declaration (ADR-154, ADR-173).
      *
      * @param declarerMayDeclare whether the declarer is a member of the schema's owner role

@@ -16,6 +16,7 @@ import net.skycomposer.sgc.database.spi.ClientStatement;
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.StatementAnalysis;
 import net.skycomposer.sgc.database.spi.StatementKind;
 import net.skycomposer.sgc.database.spi.StatementTooComplexException;
@@ -24,12 +25,15 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.AsynchronousWrites;
 import net.skycomposer.sgc.gateway.ClientGrants;
 import net.skycomposer.sgc.gateway.IntakeChecks;
+import net.skycomposer.sgc.gateway.intake.application.port.GatewayWriters;
+import net.skycomposer.sgc.gateway.intake.application.port.PinRefusals;
 import net.skycomposer.sgc.gateway.intake.application.port.RouteCounter;
 import net.skycomposer.sgc.gateway.intake.application.port.SchemaConfigurations;
 import net.skycomposer.sgc.gateway.intake.application.port.StatementGrammar;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
 import net.skycomposer.sgc.gateway.intake.domain.ClientTransaction;
 import net.skycomposer.sgc.gateway.intake.domain.OwnAsynchronousWrites;
+import net.skycomposer.sgc.gateway.intake.domain.PinDecision;
 import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 import net.skycomposer.sgc.gateway.intake.domain.Route;
 import net.skycomposer.sgc.gateway.intake.domain.RouteDecision;
@@ -61,14 +65,16 @@ public class StatementForwarderUseCase {
     private final ClientGrants grants;
     private final AsynchronousWrites writes;
     private final Duration readYourWritesTimeout;
+    private final ExclusiveWritePins pins;
 
     @SuppressWarnings("java:S107") // one setting each, as Spring injects them
     StatementForwarderUseCase(final StatementGrammar grammar, final SchemaConfigurations configurations,
             final RouteCounter counter, final IntakeChecks checks, final ClientGrants grants,
-            final AsynchronousWrites writes,
+            final AsynchronousWrites writes, final GatewayWriters gatewayWriters, final PinRefusals pinRefusals,
             @Value("${sgc.gateway.default-reference}") final String defaultReference,
             @Value("${sgc.gateway.buffer.read-your-writes-timeout:5s}") final Duration readYourWritesTimeout) {
         this.readYourWritesTimeout = readYourWritesTimeout;
+        this.pins = new ExclusiveWritePins(grammar, gatewayWriters, pinRefusals);
         this.grammar = grammar;
         this.checks = checks;
         this.grants = grants;
@@ -191,11 +197,30 @@ public class StatementForwarderUseCase {
      * @return the gateway's answer, with its SQLSTATE, error code, and mitigation when it is refused, and the session's
      *         transaction afterwards
      */
+    @Transactional
+    public Decided admit(final ClientStatement statement, final ClientSession session, final SessionRole role,
+            final SessionSearchPath searchPath, final ClientTransaction transaction) {
+        return admit(statement, session, role, searchPath, transaction, SessionSettings.none());
+    }
+
+    /**
+     * Admits a statement as {@link #admit(ClientStatement, ClientSession, SessionRole, SessionSearchPath,
+     * ClientTransaction)} does, with the session's settings, which a write into an exclusive replicable virtual schema
+     * keeps (ADR-214).
+     *
+     * @param statement   the statement
+     * @param session     the session that sends it
+     * @param role        the role the session's statements run as
+     * @param searchPath  the session's search path
+     * @param transaction the session's transaction
+     * @param settings    the session's settings
+     * @return the decision
+     */
     // [impl -> dsn~statement-nesting-limit-before-parsing~1]
     // [impl -> dsn~write-mode-chosen-per-transaction~1]
     @Transactional
     public Decided admit(final ClientStatement statement, final ClientSession session, final SessionRole role,
-            final SessionSearchPath searchPath, final ClientTransaction transaction) {
+            final SessionSearchPath searchPath, final ClientTransaction transaction, final SessionSettings settings) {
         final boolean open = statement.transaction() != ClientStatement.Transaction.NONE;
         final boolean failedThere = statement.transaction() == ClientStatement.Transaction.FAILED;
         final ClientTransaction current = transaction.observed(open, failedThere);
@@ -230,6 +255,11 @@ public class StatementForwarderUseCase {
         final Map<String, SchemaConfiguration> configured = this.configurations.find(schemas);
         final RouteDecision decision = this.router.route(analysis, session, configured, mode);
         this.counter.count(decision.route(), schemas);
+        final Optional<Refusal> unpinned = unpinned(sql, analysis, decision, configured, session, role,
+                settings);
+        if (unpinned.isPresent()) {
+            return refused(unpinned.get(), current, open);
+        }
         if (analysis.kind() == StatementKind.DDL) {
             this.checks.structuresChanged(session.reference(), schemas);
         }
@@ -255,6 +285,19 @@ public class StatementForwarderUseCase {
         final Use use = new Use(decision.reference().orElse(session.reference()), schemas, analysis.kind(), open);
         return decision.refusal().map(refusal -> refused(new Refusal(NOT_SUPPORTED, refusal), afterwards, open))
                 .orElseGet(() -> Decided.passes(afterwards, use));
+    }
+
+    /** @return the refusal of a write into an exclusive replicable virtual schema that is not kept the same */
+    // [impl -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    private Optional<Refusal> unpinned(final String sql, final StatementAnalysis analysis, final RouteDecision decision,
+            final Map<String, SchemaConfiguration> configured, final ClientSession session, final SessionRole role,
+            final SessionSettings settings) {
+        if (analysis.kind() != StatementKind.WRITE || decision.route() != Route.REPLICATE) {
+            return Optional.empty();
+        }
+        return ExclusiveWritePins.exclusiveSchema(configured)
+                .map(schema -> this.pins.decide(sql, analysis, schema, session, role.login(), settings))
+                .filter(PinDecision.Refused.class::isInstance).map(refused -> ((PinDecision.Refused) refused).refusal());
     }
 
     /** @return the decision on a statement that ends or changes the transaction block; empty for any other */
