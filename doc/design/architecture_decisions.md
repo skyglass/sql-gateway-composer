@@ -3169,6 +3169,29 @@ Covers:
 
 Needs: impl, utest, itest
 
+#### ADR-214: A database provider rewrites a replicated write into typed slots
+`dsn~provider-rewrites-writes-into-typed-slots~1`
+
+A write into an exclusive replicable virtual schema is pinned at intake by the database provider's grammar, so that
+every database applies the same values (maintainer, 2026-12-22, start of GH-106: "confirm all"): an optional part of `StatementAnalyzer` answers the write's
+rewritten text with a slot `$n` per value that would differ per database, each slot's neutral kind (the acceptance
+time, a drawn number, a drawn UUID, a sequence value, a session value) and what it replaces, or the refusal of what it
+cannot keep the same with its error code and mitigation. Every clock function of one transaction shares one slot of
+the acceptance time. The core decides the route, keeps the session's settings with the write, and fills the slots
+through the transaction log; it never names a database's function. The client sees the result with the marker
+`/* sgc: preview */`.
+
+Considered and rejected: rewriting in the core, which would tie it to PostgreSQL's functions
+(`constr~database-neutral-core~1`); evaluating the functions on the reference and copying the rows, which needs the
+row images the gateway does not have before the log; a separate preview statement, which drivers would have to send
+differently from the write.
+
+Status: proposed
+
+Covers:
+- `req~keep-replicated-writes-the-same-on-every-database~1`
+- `constr~database-neutral-core~1`
+
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`
 

@@ -50,3 +50,6 @@ The ubiquitous language of the statement intake bounded context (naming: ADR-23)
 | Session limit | The most protocol sessions one gateway instance takes (`sgc.gateway.protocol.max-sessions`); one more is refused with the database's answer to too many connections. |
 | Drain | An instance's stop of protocol sessions before it shuts down: it takes no new session, ends idle sessions at once so that their clients reconnect to another instance, and lets a session in a transaction finish. |
 | Drain timeout | How long a session in a transaction may still run after its instance starts to drain (`sgc.gateway.protocol.drain-timeout`). |
+| Pinned value | A value of a write that would differ per database, decided once at intake and kept in a typed slot: the transaction's acceptance time for every clock function, a drawn number or UUID, a sequence value, or a session value (ADR-214). |
+| Slot | The place of a pinned value in a rewritten write, `$n`; the transaction log fills it, so every database applies the same value. |
+| Preview | The answer to a write sent with `/* sgc: preview */`: its route, its refusal, its rewritten text, its pinned values, and the session's settings; nothing is run or kept. |
