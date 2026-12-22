@@ -24,9 +24,9 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 
 /**
  * Rewrites one PostgreSQL write through its token stream so that every database applies the same values (ADR-214):
- * every clock function of the write shares one slot of the transaction's acceptance time; {@code random()},
- * {@code gen_random_uuid()}, and {@code nextval()} get a slot each; {@code current_user}, {@code session_user}, and
- * {@code current_schema} get a slot of the session's value. A drawn value in a set-based write, a clock read at each
+ * every clock function of the write shares one slot of the transaction's acceptance time; {@code random()} and
+ * {@code gen_random_uuid()} get a slot each, and {@code nextval()} is refused; {@code current_user},
+ * {@code session_user}, and {@code current_schema} get a slot of the session's value. A drawn value in a set-based write, a clock read at each
  * call, and a function off the lists are refused, so the analysis stays conservative.
  */
 final class PostgresqlWritePinner {
@@ -232,7 +232,13 @@ final class PostgresqlWritePinner {
                                 written)
                         .mitigation("Use now() or current_timestamp instead: the gateway pins them to the time it "
                                 + "accepted the transaction.").toString());
-            } else if (Set.of("random", "gen_random_uuid", "uuidv4", "nextval").contains(name)) {
+            } else if ("nextval".equals(name)) {
+                this.refusal = refusal("E-PG-21", start -> start
+                        .message("{{function}} draws the next value of a sequence, which the gateway cannot keep the "
+                                + "same on each database yet.", written)
+                        .mitigation("Use gen_random_uuid() instead for a generated key, or send the value from the client.")
+                        .toString());
+            } else if (Set.of("random", "gen_random_uuid", "uuidv4").contains(name)) {
                 drawn(call, name, written);
             } else if (CURRENT_SCHEMA.equals(name)) {
                 slot(call, SlotKind.SESSION_SCHEMA);
@@ -254,11 +260,7 @@ final class PostgresqlWritePinner {
                                 + "INSERT ... VALUES, where the gateway pins the value.").toString());
                 return;
             }
-            slot(call, switch (name) {
-                case "random" -> SlotKind.DRAWN_NUMBER;
-                case "nextval" -> SlotKind.SEQUENCE_VALUE;
-                default -> SlotKind.DRAWN_UUID;
-            });
+            slot(call, "random".equals(name) ? SlotKind.DRAWN_NUMBER : SlotKind.DRAWN_UUID);
         }
 
         private void clock(final ParserRuleContext context) {

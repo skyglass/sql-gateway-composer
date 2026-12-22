@@ -3194,6 +3194,12 @@ The PostgreSQL provider rewrites through the token stream of its intake grammar 
 schema; the session's `TimeZone`, `DateStyle`, and `IntervalStyle` are tracked by the session relay. A refusal is
 counted as `sgc.intake.refused{check=<rule>}` and logged with the gateway's version (GH-106).
 
+The intake draws each number and UUID once and keeps it in the transaction log with the write. The instance group
+gives each transaction its acceptance time when it commits the transaction: the proposing instance's clock, raised to
+just after the previous transaction's time, so the times grow in the log's order and every database gets the same
+value. A sequence value is refused until sequences are allocated through the log
+(`detect-hidden-non-determinism`; maintainer, 2026-12-22, GH-108).
+
 Status: draft
 
 Covers:

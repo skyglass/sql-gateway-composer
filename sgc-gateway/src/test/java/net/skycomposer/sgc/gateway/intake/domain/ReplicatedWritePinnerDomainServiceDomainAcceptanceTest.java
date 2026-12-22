@@ -32,6 +32,7 @@ public class ReplicatedWritePinnerDomainServiceDomainAcceptanceTest {
     private StatementAnalysis analysis;
     private Optional<Boolean> mayWrite = Optional.of(true);
     private PinDecision decision;
+    private List<String> own = List.of();
 
     @Given("a write into the exclusive schema {string} from a session of login {string} whose schema is {string}")
     public void aWriteIntoTheSchema(final String exclusive, final String client, final String current) {
@@ -66,11 +67,19 @@ public class ReplicatedWritePinnerDomainServiceDomainAcceptanceTest {
             found.add(new WritePinning.Slot(Integer.parseInt(parts[0].substring(1)), switch (parts[1]) {
                 case "current_user" -> SlotKind.SESSION_LOGIN;
                 case "current_schema" -> SlotKind.SESSION_SCHEMA;
+                case "gen_random_uuid()" -> SlotKind.DRAWN_UUID;
+                case "random()" -> SlotKind.DRAWN_NUMBER;
                 default -> SlotKind.ACCEPTANCE_TIME;
             }, parts[1]));
         }
         pinned(table, found);
         this.analysis = new StatementAnalysis(StatementKind.WRITE, Set.of(relation(table)));
+    }
+
+    @Given("the write's own parameter {string} is {string}")
+    public void theOwnParameterIs(final String slot, final String value) {
+        assertThat(slot).isEqualTo("$1");
+        this.own = List.of(value);
     }
 
     @Given("the reference answers that the login may write it")
@@ -92,6 +101,7 @@ public class ReplicatedWritePinnerDomainServiceDomainAcceptanceTest {
     // [at -> scn~domain-replicated-write-pinner-domain-service_refuses-a-value-by-the-providers-rule~1]
     // [at -> scn~domain-replicated-write-pinner-domain-service_refuses-a-read-outside-the-schema~1]
     // [at -> scn~domain-replicated-write-pinner-domain-service_pins-the-sessions-values-to-the-clients-own~1]
+    // [at -> scn~domain-replicated-write-pinner-domain-service_draws-values-once-and-leaves-the-time-to-the-log~1]
     @When("the pinner decides the write")
     public void thePinnerDecides() {
         this.decision = this.rules.decide(this.pinning, this.analysis, this.schema, this.sessionSchema, this.login,
@@ -127,6 +137,27 @@ public class ReplicatedWritePinnerDomainServiceDomainAcceptanceTest {
             assertThat(pinned.write().route()).isEqualTo(Route.REPLICATE);
             assertThat(pinned.write().settings().text()).isEqualTo("TimeZone=UTC");
         });
+    }
+
+    @Then("its parameters are {string}, a UUID of version 4, a number from 0 to 1, no value, and {string}")
+    public void itsParametersAre(final String first, final String login) {
+        assertThat(this.decision).isInstanceOfSatisfying(PinDecision.Pinned.class, pinned -> {
+            final List<String> parameters = pinned.write().parameters(this.own, new java.util.SplittableRandom(7));
+            assertThat(parameters).hasSize(5);
+            assertThat(parameters.get(0)).isEqualTo(first);
+            final java.util.UUID drawn = java.util.UUID.fromString(parameters.get(1));
+            assertThat(List.of(drawn.version(), drawn.variant())).containsExactly(4, 2);
+            assertThat(Double.parseDouble(parameters.get(2))).isBetween(0.0, 1.0);
+            assertThat(parameters.get(3)).isNull();
+            assertThat(parameters.get(4)).isEqualTo(login);
+        });
+    }
+
+    @Then("the gateway decides the slots {string}, which a resend of the same transaction may change")
+    public void theGatewayDecidesTheSlots(final String slots) {
+        assertThat(this.decision).isInstanceOfSatisfying(PinDecision.Pinned.class, pinned -> assertThat(
+                pinned.write().decided().keySet().stream().map(index -> "$" + (index + 1))
+                        .collect(Collectors.joining(", "))).isEqualTo(slots));
     }
 
     private void pinned(final String table, final List<WritePinning.Slot> slots) {

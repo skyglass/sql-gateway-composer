@@ -67,6 +67,21 @@ class ObjectStorageLoggedAsynchronousWritesTest {
                 .hasMessageStartingWith("E-SGC-115");
     }
 
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void fillsTheAcceptanceTimeSlotsOfAWriteInUtcWithMicroseconds() {
+        final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
+                java.util.Map.of(0, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_NUMBER, 1,
+                        net.skycomposer.sgc.database.spi.SlotKind.ACCEPTANCE_TIME));
+        final AsynchronousTransaction.Write write = new AsynchronousTransaction.Write("INSERT INTO t VALUES ($1, $2, $3)",
+                Arrays.asList("0.25", null, "teller"), decided);
+
+        assertThat(ObjectStorageLoggedAsynchronousWrites.filled(write, 1_766_404_800_123_456L))
+                .containsExactly("0.25", "2025-12-22 12:00:00.123456Z", "teller");
+        final AsynchronousTransaction.Write plain = new AsynchronousTransaction.Write("DELETE FROM t", List.of());
+        assertThat(ObjectStorageLoggedAsynchronousWrites.filled(plain, 1L)).isSameAs(plain.parameters());
+    }
+
     private static AsynchronousTransaction deposit(final String schema, final String id) {
         return new AsynchronousTransaction("rewind-bank", schema, List.of(new AsynchronousTransaction.Write(
                 "INSERT INTO transfer (id, note) VALUES ($1, $2)", Arrays.asList(id, null))), Optional.empty(),

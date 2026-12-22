@@ -214,7 +214,11 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
         } while (!created(batch.objectKey(), content));
         final String objectKey = batch.objectKey();
         final CompletableFuture<List<BufferAcceptance>> acceptances = this.positions.awaiting(objectKey);
-        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, batch.metadata())
+        // the instance group raises the time to just after its last acceptance time, so it never goes backwards
+        final Instant now = Instant.now();
+        final IntakeBatch proposed = new IntakeBatch(objectKey, transactions,
+                now.getEpochSecond() * 1_000_000L + now.getNano() / 1_000);
+        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, proposed.metadata())
                 .thenCompose(index -> acceptances)
                 .orTimeout(this.settings.requestTimeout().toMillis() * 2, TimeUnit.MILLISECONDS)
                 .whenComplete((accepted, failure) -> {

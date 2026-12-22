@@ -89,7 +89,7 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
         final net.skycomposer.sgc.gateway.writeintake.domain.AsynchronousTransaction transaction =
                 new net.skycomposer.sgc.gateway.writeintake.domain.AsynchronousTransaction(write.reference(),
                         write.schema(), write.writes().stream().map(each -> new net.skycomposer.sgc.gateway.writeintake
-                                .domain.AsynchronousTransaction.Write(each.sql(), each.parameters())).toList(),
+                                .domain.AsynchronousTransaction.Write(each.sql(), each.parameters(), each.decided())).toList(),
                 write.idempotencyKey(), searchPath(write.searchPath().schemas()), write.role(),
                 write.producer().map(producer -> new ProducerMark(producer.name(), producer.epoch(),
                         producer.sequence())),

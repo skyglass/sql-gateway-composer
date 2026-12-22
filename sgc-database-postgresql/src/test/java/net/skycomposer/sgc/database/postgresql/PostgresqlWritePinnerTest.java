@@ -19,14 +19,14 @@ class PostgresqlWritePinnerTest {
 
     @Test
     void givesEachDrawnValueASlotAfterTheWritesOwnParametersAndEveryClockOneSlot() {
-        final WritePinning pinned = pin("INSERT INTO bank.transfers (id, amount, booked_at, at2, number) VALUES "
-                + "(gen_random_uuid(), $1, now(), CURRENT_TIMESTAMP, nextval('bank.transfer_numbers'))");
+        final WritePinning pinned = pin("INSERT INTO bank.transfers (id, amount, booked_at, at2, share) VALUES "
+                + "(gen_random_uuid(), $1, now(), CURRENT_TIMESTAMP, random())");
         assertThat(pinned.refusal()).isEmpty();
         assertThat(pinned.rewritten()).isEqualTo(
-                "INSERT INTO bank.transfers (id, amount, booked_at, at2, number) VALUES ($2, $1, $3, $3, $4)");
+                "INSERT INTO bank.transfers (id, amount, booked_at, at2, share) VALUES ($2, $1, $3, $3, $4)");
         assertThat(pinned.slots()).containsExactly(new WritePinning.Slot(2, SlotKind.DRAWN_UUID, "gen_random_uuid()"),
                 new WritePinning.Slot(3, SlotKind.ACCEPTANCE_TIME, "now(), CURRENT_TIMESTAMP"),
-                new WritePinning.Slot(4, SlotKind.SEQUENCE_VALUE, "nextval('bank.transfer_numbers')"));
+                new WritePinning.Slot(4, SlotKind.DRAWN_NUMBER, "random()"));
         assertThat(pinned.target()).contains(RelationName.of("bank", "transfers"));
         assertThat(pinned.privileges()).containsExactly("INSERT");
     }
@@ -67,6 +67,7 @@ class PostgresqlWritePinnerTest {
         "INSERT INTO bank.t (id) VALUES (clock_timestamp())           | E-PG-19",
         "INSERT INTO bank.t (id) VALUES (timeofday())                 | E-PG-19",
         "INSERT INTO bank.t (id) VALUES (txid_current())              | E-PG-20",
+        "INSERT INTO bank.t (id) VALUES (nextval('bank.s'))           | E-PG-21",
         "INSERT INTO bank.t (id) VALUES (bank.fee(1))                 | E-PG-20",
         "INSERT INTO bank.t (id) VALUES (a.b.fee(1))                  | E-PG-20",
         "INSERT INTO bank.t (id) VALUES (current_date)                | E-PG-20",

@@ -10,8 +10,12 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 import org.jmolecules.ddd.annotation.ValueObject;
+
+import net.skycomposer.sgc.database.spi.SlotKind;
 
 /**
  * What intake takes of one asynchronous transaction of a buffered schema (ADR-149): its writes with their bound
@@ -79,10 +83,18 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
         for (final Write write : this.writes) {
             field(sha256, write.sql());
             sha256.update(ByteBuffer.allocate(4).putInt(write.parameters().size()).array());
-            for (final String parameter : write.parameters()) {
-                sha256.update((byte) (parameter == null ? 0 : 1));
-                if (parameter != null) {
-                    field(sha256, parameter);
+            for (int index = 0; index < write.parameters().size(); ++index) {
+                final String parameter = write.parameters().get(index);
+                final SlotKind decided = write.decided().get(index);
+                if (decided != null) {
+                    // a value the gateway decides differs on a resend, which is still the same transaction
+                    sha256.update((byte) 2);
+                    field(sha256, decided.name());
+                } else {
+                    sha256.update((byte) (parameter == null ? 0 : 1));
+                    if (parameter != null) {
+                        field(sha256, parameter);
+                    }
                 }
             }
         }
@@ -103,14 +115,28 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
     /**
      * One write of the transaction.
      *
-     * @param sql        the statement as the client sent it
+     * @param sql        the statement as the client sent it, or as the gateway pinned it
      * @param parameters the text values of its bound parameters, in marker order, {@code null} for SQL {@code NULL}
+     * @param decided    the parameters the gateway decided, by their index from 0, with what fills them: a drawn value
+     *                   is in its parameter, and the acceptance time fills its parameter when the log is read (ADR-214)
      */
-    public record Write(String sql, List<String> parameters) {
+    public record Write(String sql, List<String> parameters, SortedMap<Integer, SlotKind> decided) {
         /** Validates the write and copies its parameters, which may be {@code null}. */
         public Write {
             Objects.requireNonNull(sql, "sql must not be null");
             parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
+            decided = Collections.unmodifiableSortedMap(new TreeMap<>(decided));
+            if (!decided.isEmpty() && (decided.firstKey() < 0 || decided.lastKey() >= parameters.size())) {
+                throw new IllegalArgumentException("A decided parameter is outside the write's parameters.");
+            }
+        }
+
+        /**
+         * @param sql        the statement as the client sent it
+         * @param parameters the text values of its bound parameters, in marker order, {@code null} for SQL {@code NULL}
+         */
+        public Write(final String sql, final List<String> parameters) {
+            this(sql, parameters, new TreeMap<>());
         }
 
         /** @param sql the statement, without parameters */

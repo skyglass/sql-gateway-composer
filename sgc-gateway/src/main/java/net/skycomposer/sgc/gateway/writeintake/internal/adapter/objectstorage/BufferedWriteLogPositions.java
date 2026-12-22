@@ -1,6 +1,7 @@
 package net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage;
 
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,7 +49,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final String APPLIED_KIND = "buffered-write-applied";
     /** The kind of the entry that records a batch object the retention removed. */
     static final String REMOVED_KIND = "buffered-write-removed";
-    private static final int SNAPSHOT_FORMAT = 7;
+    private static final int SNAPSHOT_FORMAT = 8;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
 
@@ -63,6 +64,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private final LinkedHashMap<String, Long> released = new LinkedHashMap<>();
     private final Map<LogId, NavigableMap<Long, List<CompletableFuture<Void>>>> appliedWaits = new HashMap<>();
     private long clock;
+    /** The last acceptance time the group gave a transaction, in epoch microseconds; it never goes backwards. */
+    private long lastAccepted;
     private final BufferedWriteCommits commits;
     private final ProducerSessions producers;
 
@@ -112,7 +115,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      * @param objectKey     the key of its batch's object
      * @param ordinal       its place in the batch, from 0
      */
-    record Committed(long position, String transactionId, String objectKey, int ordinal) {
+    record Committed(long position, String transactionId, String objectKey, int ordinal, long acceptedAt) {
+        Committed(final long position, final String transactionId, final String objectKey, final int ordinal) {
+            this(position, transactionId, objectKey, ordinal, 0);
+        }
     }
 
     @Override
@@ -145,7 +151,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         synchronized (this) {
             for (int ordinal = 0; ordinal < batch.transactions().size(); ++ordinal) {
                 final IntakeBatch.Entry entry = batch.transactions().get(ordinal);
-                final BufferAcceptance acceptance = accept(batch.objectKey(), ordinal, entry);
+                final BufferAcceptance acceptance = accept(batch.objectKey(), ordinal, entry, batch.proposedAt());
                 acceptances.add(acceptance);
                 if (!acceptance.resend()) {
                     grown.add(new LogId(entry.reference(), entry.schema()));
@@ -166,7 +172,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
     }
 
-    private BufferAcceptance accept(final String objectKey, final int ordinal, final IntakeBatch.Entry entry) {
+    private BufferAcceptance accept(final String objectKey, final int ordinal, final IntakeBatch.Entry entry,
+            final long proposedAt) {
         final LogId log = new LogId(entry.reference(), entry.schema());
         final Optional<KeyId> key = entry.idempotencyKey().map(value -> new KeyId(log, value));
         if (key.isPresent()) {
@@ -188,8 +195,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         final long position = this.lastPositions.merge(log, 1L, Long::sum);
         session.ifPresent(id -> this.producers.took(id, mark.orElseThrow(), position));
+        final long acceptedAt = proposedAt <= 0 ? 0 : Math.max(proposedAt, this.lastAccepted + 1);
+        this.lastAccepted = Math.max(this.lastAccepted, acceptedAt);
         this.logs.computeIfAbsent(log, id -> new TreeMap<>()).put(position,
-                new Committed(position, entry.transactionId(), objectKey, ordinal));
+                new Committed(position, entry.transactionId(), objectKey, ordinal, acceptedAt));
         this.unapplied.merge(objectKey, 1, Integer::sum);
         key.ifPresent(id -> remember(id, new RememberedKey(entry.transactionId(), entry.digest())));
         remember(new KnownTransaction(log.reference(), log.schema(), position, entry.transactionId(),
@@ -484,7 +493,22 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
                 IntakeBatch.writeOptional(out, transaction.role().orElse(null));
             }
             writeProducers(out);
+            writeAcceptanceTimes(out);
         });
+    }
+
+    private void writeAcceptanceTimes(final DataOutputStream out) throws IOException {
+        out.writeLong(this.lastAccepted);
+        final List<Map.Entry<LogId, Committed>> timed = new ArrayList<>();
+        this.logs.forEach((log, committed) -> committed.values().stream().filter(entry -> entry.acceptedAt() > 0)
+                .forEach(entry -> timed.add(Map.entry(log, entry))));
+        out.writeInt(timed.size());
+        for (final Map.Entry<LogId, Committed> entry : timed) {
+            IntakeBatch.writeText(out, entry.getKey().reference());
+            IntakeBatch.writeText(out, entry.getKey().schema());
+            out.writeLong(entry.getValue().position());
+            out.writeLong(entry.getValue().acceptedAt());
+        }
     }
 
     private void writeProducers(final java.io.DataOutputStream out) throws IOException {
@@ -532,6 +556,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.released.clear();
         this.producers.clear();
         this.clock = 0;
+        this.lastAccepted = 0;
         if (snapshot.length == 0) {
             return;
         }
@@ -565,6 +590,27 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         if (format >= 7) {
             readProducers(in);
+        }
+        if (format >= 8) {
+            readAcceptanceTimes(in);
+        }
+    }
+
+    /** Reads the acceptance times of the committed transactions, which format 8 added (ADR-214). */
+    private void readAcceptanceTimes(final DataInputStream in) throws IOException {
+        this.lastAccepted = in.readLong();
+        final int count = in.readInt();
+        for (int number = 0; number < count; ++number) {
+            final LogId log = new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in));
+            final long position = in.readLong();
+            final long acceptedAt = in.readLong();
+            final NavigableMap<Long, Committed> committed = this.logs.get(log);
+            final Committed found = committed == null ? null : committed.get(position);
+            if (found == null) {
+                throw IntakeBatch.malformed(null);
+            }
+            committed.put(position, new Committed(position, found.transactionId(), found.objectKey(),
+                    found.ordinal(), acceptedAt));
         }
     }
 

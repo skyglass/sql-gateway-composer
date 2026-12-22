@@ -285,8 +285,8 @@ class BufferedWriteLogPositionsTest {
         final byte[] current = positions.snapshot();
         // the same state in format 2, which had no releases
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
-        // and the producer sessions of format 7: their count
-        final int transactions = Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
+        // the producer sessions of format 7: their count; and the acceptance times of format 8: the last, and their count
+        final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
@@ -539,5 +539,27 @@ class BufferedWriteLogPositionsTest {
         new BufferedWriteAppliedPositions(restored).apply(4, producerEntries().get(3));
         restored.apply(5, producerEntries().get(4));
         assertThat(restored.snapshot()).isEqualTo(asOf.getLast());
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void givesEachTransactionAnAcceptanceTimeThatGrowsInTheLogsOrderAndKeepsItInTheSnapshot() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(logged("t-1", "bank", null),
+                logged("t-2", "bank", null)), 5_000L).metadata());
+        positions.apply(2, new IntakeBatch("intake/gw-2/1/1", List.of(logged("t-3", "bank", null)), 4_000L)
+                .metadata());
+        positions.apply(3, batch("intake/gw-3/1/1", logged("t-4", "bank", null)));
+
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_000L, 5_001L, 5_002L, 0L);
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(positions.snapshot());
+        assertThat(restored.committedAfter("rewind-bank", "bank", 0, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_000L, 5_001L, 5_002L, 0L);
+        restored.apply(4, new IntakeBatch("intake/gw-1/1/2", List.of(logged("t-5", "bank", null)), 1_000L)
+                .metadata());
+        assertThat(restored.committedAfter("rewind-bank", "bank", 4, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_003L);
     }
 }

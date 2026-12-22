@@ -114,4 +114,51 @@ class IntakeBatchTest {
         assertThatThrownBy(() -> IntakeBatch.readContent("k", new byte[] { 0, 0, 0, 9 }))
                 .hasMessageContaining("E-SGC-103");
     }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void keepsTheDecidedSlotsOfEachWriteAndTheProposalTime() {
+        final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
+                java.util.Map.of(0, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_UUID, 1,
+                        net.skycomposer.sgc.database.spi.SlotKind.ACCEPTANCE_TIME));
+        final AsynchronousTransaction pinned = new AsynchronousTransaction("rewind-bank", "bank",
+                List.of(new AsynchronousTransaction.Write("INSERT INTO bank.transfers VALUES ($1, $2)",
+                        Arrays.asList("7a0c5f5e-1d1b-4c55-9f43-1e0c6d1d2b77", null), decided)),
+                Optional.empty(), "bank", "teller");
+        final IntakeBatch batch = new IntakeBatch("intake/gw-1/1/3", List.of(new IntakeBatch.Logged("t-1", pinned)),
+                1_766_400_000_000_000L);
+
+        assertThat(IntakeBatch.readContent(batch.objectKey(), batch.content()).transactions().getFirst().transaction()
+                .writes().getFirst().decided()).isEqualTo(decided);
+        assertThat(IntakeBatch.readMetadata(batch.metadata()).proposedAt()).isEqualTo(1_766_400_000_000_000L);
+        assertThat(batch.metadata()).hasSize(IntakeBatch.metadataBytes(batch.objectKey())
+                + batch.transactions().getFirst().metadataBytes());
+    }
+
+    @Test
+    void refusesAWriteWhoseDecidedSlotIsOutsideItsParameters() {
+        final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
+                java.util.Map.of(3, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_NUMBER));
+        assertThatThrownBy(() -> new AsynchronousTransaction.Write("DELETE FROM t WHERE id = $1", List.of("1"), decided))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void comparesAResendWithoutItsDrawnValuesAndTimes() {
+        final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
+                java.util.Map.of(0, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_UUID));
+        final AsynchronousTransaction first = new AsynchronousTransaction("rewind-bank", "bank", List.of(
+                new AsynchronousTransaction.Write("INSERT INTO t VALUES ($1, $2)", Arrays.asList("a", "10"), decided)),
+                Optional.of("transfer-7"), "bank", "teller");
+        final AsynchronousTransaction resent = new AsynchronousTransaction("rewind-bank", "bank", List.of(
+                new AsynchronousTransaction.Write("INSERT INTO t VALUES ($1, $2)", Arrays.asList("b", "10"), decided)),
+                Optional.of("transfer-7"), "bank", "teller");
+        final AsynchronousTransaction changed = new AsynchronousTransaction("rewind-bank", "bank", List.of(
+                new AsynchronousTransaction.Write("INSERT INTO t VALUES ($1, $2)", Arrays.asList("a", "11"), decided)),
+                Optional.of("transfer-7"), "bank", "teller");
+
+        assertThat(resent.digest()).isEqualTo(first.digest());
+        assertThat(changed.digest()).isNotEqualTo(first.digest());
+    }
 }

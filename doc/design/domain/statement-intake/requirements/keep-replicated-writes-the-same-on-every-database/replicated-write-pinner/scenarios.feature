@@ -20,7 +20,6 @@ Feature: replicated-write-pinner
       | write                                                                                                | rewritten                                                                                   | pinned                                                    |
       | INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 10, now())             | INSERT INTO bank.transfers (id, amount, booked_at) VALUES ($1, 10, $2)                      | $1 gen_random_uuid(), $2 now()                            |
       | INSERT INTO bank.transfers (id, amount) VALUES ('7c1f0e0a-0000-4000-8000-000000000001', random())     | INSERT INTO bank.transfers (id, amount) VALUES ('7c1f0e0a-0000-4000-8000-000000000001', $1) | $1 random()                                               |
-      | INSERT INTO bank.transfers (id, number) VALUES (gen_random_uuid(), nextval('bank.transfer_numbers')) | INSERT INTO bank.transfers (id, number) VALUES ($1, $2)                                     | $1 gen_random_uuid(), $2 nextval('bank.transfer_numbers') |
 
   @id:scn~statement-intake.replicated-write-pinner-gives-every-clock-of-a-transaction-one-instant~1
   # Covers: req~keep-replicated-writes-the-same-on-every-database~1
@@ -56,6 +55,7 @@ Feature: replicated-write-pinner
       | INSERT INTO bank.transfers (id, booked_at) VALUES (gen_random_uuid(), clock_timestamp())      | 0A000 | E-PG-19   |
       | INSERT INTO bank.transfers (id, booked_by) VALUES (gen_random_uuid(), timeofday())            | 0A000 | E-PG-19   |
       | INSERT INTO bank.transfers (id, booked_by) VALUES (gen_random_uuid(), txid_current()::text)   | 0A000 | E-PG-20   |
+      | INSERT INTO bank.transfers (id, number) VALUES (gen_random_uuid(), nextval('bank.transfer_numbers')) | 0A000 | E-PG-21   |
       | INSERT INTO bank.transfers (id, booked_by) SELECT id, name FROM public.tellers               | 0A000 | E-SGC-164 |
 
   @id:scn~statement-intake.replicated-write-pinner-lets-a-pinnable-write-wait-for-the-log~1

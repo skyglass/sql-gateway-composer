@@ -18,6 +18,10 @@ public record RouteDecision(Route route, Optional<String> reference, Optional<St
         return new RouteDecision(Route.PASS_THROUGH, Optional.of(reference), Optional.empty());
     }
 
+    static RouteDecision replicate(final String reference) {
+        return new RouteDecision(Route.REPLICATE, Optional.of(reference), Optional.empty());
+    }
+
     static RouteDecision buffer(final String reference) {
         return new RouteDecision(Route.BUFFER, Optional.of(reference), Optional.empty());
     }

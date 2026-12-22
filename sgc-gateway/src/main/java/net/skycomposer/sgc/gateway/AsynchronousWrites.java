@@ -10,6 +10,7 @@ import java.util.Optional;
 
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
+import net.skycomposer.sgc.database.spi.SlotKind;
 
 /**
  * The write log of asynchronous writes, which the write intake owns (ADR-149). It is shared support: the statement
@@ -156,14 +157,24 @@ public interface AsynchronousWrites {
     /**
      * One asynchronous write.
      *
-     * @param sql        the statement as the client sent it
+     * @param sql        the statement as the client sent it, or as the gateway pinned it
      * @param parameters the text values of its bound parameters, {@code null} for SQL {@code NULL}
+     * @param decided    the parameters the gateway decided, by their index from 0, with what fills them (ADR-214)
      */
-    record Write(String sql, List<String> parameters) {
+    record Write(String sql, List<String> parameters, java.util.SortedMap<Integer, SlotKind> decided) {
         /** Validates the write and copies its parameters, which may be {@code null}. */
         public Write {
             Objects.requireNonNull(sql, "sql must not be null");
             parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
+            decided = Collections.unmodifiableSortedMap(new java.util.TreeMap<>(decided));
+        }
+
+        /**
+         * @param sql        the statement as the client sent it
+         * @param parameters the text values of its bound parameters, in marker order, {@code null} for SQL {@code NULL}
+         */
+        public Write(final String sql, final List<String> parameters) {
+            this(sql, parameters, new java.util.TreeMap<>());
         }
     }
 }

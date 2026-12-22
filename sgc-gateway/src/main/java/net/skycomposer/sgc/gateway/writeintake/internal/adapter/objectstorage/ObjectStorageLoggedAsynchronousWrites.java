@@ -10,6 +10,7 @@ import java.util.Objects;
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
 
 import net.skycomposer.sgc.database.spi.LogApplier;
+import net.skycomposer.sgc.database.spi.SlotKind;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.InstanceGroupEntries;
 import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites;
@@ -86,10 +87,33 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
                     .get(committed.ordinal()).transaction();
             logged.add(new Logged(committed.position(), committed.transactionId(), transaction.idempotencyKey(),
                     transaction.searchPath(), transaction.writes().stream()
-                            .map(write -> new LogApplier.Write(write.sql(), write.parameters())).toList(),
+                            .map(write -> new LogApplier.Write(write.sql(), filled(write, committed.acceptedAt())))
+                            .toList(),
                     transaction.deadline()));
         }
         return logged;
+    }
+
+    /**
+     * @param write      a logged write
+     * @param acceptedAt its transaction's acceptance time in epoch microseconds, which the instance group gave it
+     * @return its parameters with each acceptance time slot filled, in UTC with microseconds (ADR-214)
+     */
+    // [impl -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    static List<String> filled(final AsynchronousTransaction.Write write, final long acceptedAt) {
+        if (!write.decided().containsValue(SlotKind.ACCEPTANCE_TIME)) {
+            return write.parameters();
+        }
+        final List<String> parameters = new ArrayList<>(write.parameters());
+        final String time = java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSSXXX")
+                .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.EPOCH.plus(acceptedAt,
+                        java.time.temporal.ChronoUnit.MICROS));
+        write.decided().forEach((index, kind) -> {
+            if (kind == SlotKind.ACCEPTANCE_TIME) {
+                parameters.set(index, time);
+            }
+        });
+        return parameters;
     }
 
     private IntakeBatch batch(final String objectKey) {

@@ -16,6 +16,7 @@ import net.skycomposer.sgc.gateway.LeaderJobFailureScope;
 import net.skycomposer.sgc.gateway.LeaderJobRegistrar;
 import net.skycomposer.sgc.gateway.BufferedRegistrations;
 import net.skycomposer.sgc.gateway.BufferedWriteCommits;
+import net.skycomposer.sgc.gateway.ExclusiveSchemaDatabases;
 import net.skycomposer.sgc.gateway.LeaderJobRegistration;
 import net.skycomposer.sgc.gateway.LeaderJobSettings;
 import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites;
@@ -36,16 +37,17 @@ public class BufferedApplyJob {
     BufferedBatchApplierUseCase bufferedBatchApplierUseCase(final LoggedAsynchronousWrites log,
             final ReferenceLogAppliers appliers, final ObjectProvider<InstanceGroupEntries> group,
             final ApplyMetrics metrics, final DeadLetterAnnouncements announcements,
-            final BufferedRegistrations registrations,
+            final BufferedRegistrations registrations, final ExclusiveSchemaDatabases exclusives,
             @Value("${sgc.gateway.buffer.apply.max-transactions:100}") final int maxTransactions,
             @Value("${sgc.gateway.buffer.apply.max-statements:1000}") final int maxStatements,
             @Value("${sgc.gateway.buffer.apply.max-bytes:8MB}") final DataSize maxBytes,
             @Value("${sgc.gateway.schema-configurations.refresh-interval:5s}") final Duration registrationCheckInterval) {
-        return new BufferedBatchApplierUseCase(log, appliers, () -> {
-            final InstanceGroupEntries entries = group.getIfAvailable();
-            return entries == null ? 0 : entries.term();
-        }, new BufferedApplyBatch.Limits(maxTransactions, maxStatements, maxBytes.toBytes()), metrics,
-                announcements, registrations, registrationCheckInterval, System::nanoTime);
+        return new BufferedBatchApplierUseCase(new BufferedBatchApplierUseCase.Sources(log, appliers, metrics,
+                announcements, registrations, exclusives), () -> {
+                    final InstanceGroupEntries entries = group.getIfAvailable();
+                    return entries == null ? 0 : entries.term();
+                }, new BufferedApplyBatch.Limits(maxTransactions, maxStatements, maxBytes.toBytes()),
+                registrationCheckInterval, System::nanoTime);
     }
 
     @Bean

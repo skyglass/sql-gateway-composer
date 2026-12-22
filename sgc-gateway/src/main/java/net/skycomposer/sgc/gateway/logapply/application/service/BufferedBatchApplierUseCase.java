@@ -9,13 +9,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
-import java.util.stream.Collectors;
 
 import net.skycomposer.sgc.database.spi.LogApplier;
 import net.skycomposer.sgc.database.spi.ProviderException;
 import net.skycomposer.sgc.ddd.ApplicationService;
 import net.skycomposer.sgc.gateway.BufferedRegistrations;
 import net.skycomposer.sgc.gateway.DeadLetterNotices;
+import net.skycomposer.sgc.gateway.ExclusiveSchemaDatabases;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites;
 import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites.Logged;
@@ -35,6 +35,8 @@ import net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline;
  * ends the schema's run, which the next run continues at the conflicting transaction; a fence ends the whole run; a
  * reference that cannot be reached is skipped until the next run. After the logs, it ends the registration of each
  * schema the apply login can no longer use once its log is applied; the apply follows the log, never the registration.
+ * The log of an exclusive replicable virtual schema is applied to each of its databases, each at its own position
+ * (ADR-154).
  */
 @ApplicationService
 public class BufferedBatchApplierUseCase {
@@ -51,6 +53,7 @@ public class BufferedBatchApplierUseCase {
     private final ApplyMetrics metrics;
     private final DeadLetterAnnouncements announcements;
     private final BufferedRegistrations registrations;
+    private final ExclusiveSchemaDatabases exclusives;
     private final long registrationCheckNanos;
     private final LongSupplier nanoTime;
     private final java.time.Clock clock = java.time.Clock.systemUTC();
@@ -90,6 +93,30 @@ public class BufferedBatchApplierUseCase {
     }
 
     /**
+     * What the apply reads and writes besides the batches' limits.
+     *
+     * @param log           the buffered schemas' write logs
+     * @param appliers      the databases' apply sessions
+     * @param metrics       the batch measurements
+     * @param announcements where every instance learns of the dead letters
+     * @param registrations the buffered schemas' registrations
+     * @param exclusives    the databases of each exclusive replicable virtual schema, which all follow its log
+     */
+    public record Sources(LoggedAsynchronousWrites log, ReferenceLogAppliers appliers, ApplyMetrics metrics,
+            DeadLetterAnnouncements announcements, BufferedRegistrations registrations,
+            ExclusiveSchemaDatabases exclusives) {
+        /** Validates the sources. */
+        public Sources {
+            Objects.requireNonNull(log, "log must not be null");
+            Objects.requireNonNull(appliers, "appliers must not be null");
+            Objects.requireNonNull(metrics, "metrics must not be null");
+            Objects.requireNonNull(announcements, "announcements must not be null");
+            Objects.requireNonNull(registrations, "registrations must not be null");
+            Objects.requireNonNull(exclusives, "exclusives must not be null");
+        }
+    }
+
+    /**
      * @param log      the buffered schemas' write logs
      * @param appliers the reference databases' apply sessions
      * @param term     the leader's term
@@ -101,65 +128,108 @@ public class BufferedBatchApplierUseCase {
     public BufferedBatchApplierUseCase(final LoggedAsynchronousWrites log, final ReferenceLogAppliers appliers,
             final LongSupplier term, final BufferedApplyBatch.Limits limits, final ApplyMetrics metrics,
             final DeadLetterAnnouncements announcements, final BufferedRegistrations registrations) {
-        this(log, appliers, term, limits, metrics, announcements, registrations, Duration.ZERO, System::nanoTime);
+        this(new Sources(log, appliers, metrics, announcements, registrations, Map::of), term, limits, Duration.ZERO,
+                System::nanoTime);
     }
 
     /**
-     * @param log                       the buffered schemas' write logs
-     * @param appliers                  the reference databases' apply sessions
+     * @param sources                   what the apply reads and writes
      * @param term                      the leader's term
      * @param limits                    the batch limits
-     * @param metrics                   the batch measurements
-     * @param announcements             where every instance learns of the dead letters
-     * @param registrations             the buffered schemas' registrations
      * @param registrationCheckInterval how often at most a run asks whether the registered schemas are still usable
      * @param nanoTime                  the clock of the interval
      */
-    public BufferedBatchApplierUseCase(final LoggedAsynchronousWrites log, final ReferenceLogAppliers appliers,
-            final LongSupplier term, final BufferedApplyBatch.Limits limits, final ApplyMetrics metrics,
-            final DeadLetterAnnouncements announcements, final BufferedRegistrations registrations,
-            final Duration registrationCheckInterval, final LongSupplier nanoTime) {
+    public BufferedBatchApplierUseCase(final Sources sources, final LongSupplier term,
+            final BufferedApplyBatch.Limits limits, final Duration registrationCheckInterval,
+            final LongSupplier nanoTime) {
         this.registrationCheckNanos = registrationCheckInterval.toNanos();
         this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime must not be null");
-        this.log = Objects.requireNonNull(log, "log must not be null");
-        this.appliers = Objects.requireNonNull(appliers, "appliers must not be null");
+        this.log = sources.log();
+        this.appliers = sources.appliers();
         this.term = Objects.requireNonNull(term, "term must not be null");
         this.limits = Objects.requireNonNull(limits, "limits must not be null");
-        this.metrics = Objects.requireNonNull(metrics, "metrics must not be null");
-        this.announcements = Objects.requireNonNull(announcements, "announcements must not be null");
-        this.registrations = Objects.requireNonNull(registrations, "registrations must not be null");
+        this.metrics = sources.metrics();
+        this.announcements = sources.announcements();
+        this.registrations = sources.registrations();
+        this.exclusives = sources.exclusives();
     }
 
     /** @return what the run did */
     // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     public Run applyAll() {
-        final Map<String, List<SchemaLog>> behind = this.log.logs().stream()
-                .filter(schemaLog -> schemaLog.lastPosition() > 0)
-                .collect(Collectors.groupingBy(SchemaLog::reference, TreeMap::new, Collectors.toList()));
-        final Tally tally = new Tally();
-        for (final Map.Entry<String, List<SchemaLog>> reference : behind.entrySet()) {
-            try {
-                final Optional<LogApplier.ApplySession> opened = this.appliers.open(reference.getKey());
-                if (opened.isPresent()) {
-                    try (LogApplier.ApplySession session = opened.get()) {
-                        for (final SchemaLog schemaLog : reference.getValue()) {
-                            if (!tally.fenced) {
-                                applySchema(session, schemaLog, tally);
-                            }
-                        }
-                    }
-                }
-            } catch (final ProviderException | RuntimeException failure) {
-                failed(reference.getKey(), failure, tally);
+        final Map<String, List<String>> exclusive = this.exclusives.databases();
+        final Map<String, List<SchemaLog>> behind = new TreeMap<>();
+        for (final SchemaLog schemaLog : this.log.logs()) {
+            if (schemaLog.lastPosition() > 0) {
+                databasesOf(schemaLog, exclusive).forEach(database -> behind
+                        .computeIfAbsent(database, key -> new ArrayList<>()).add(schemaLog));
             }
+        }
+        final Tally tally = new Tally();
+        for (final Map.Entry<String, List<SchemaLog>> database : behind.entrySet()) {
+            applyDatabase(database.getKey(), database.getValue(), exclusive, tally);
             if (tally.fenced) {
                 break;
             }
+        }
+        if (!tally.fenced) {
+            reportExclusive(exclusive, tally);
         }
         if (!tally.fenced && registrationCheckDue()) {
             endRegistrations(tally);
         }
         return new Run(tally.applied, tally.deadLetters, tally.conflicts, tally.fenced, tally.failed, tally.ended);
+    }
+
+    /**
+     * @return the databases that follow a schema's log: every database of an exclusive replicable virtual schema whose
+     *         log it is, else the log's reference alone
+     */
+    static List<String> databasesOf(final SchemaLog schemaLog, final Map<String, List<String>> exclusive) {
+        return isExclusive(schemaLog, exclusive) ? exclusive.get(schemaLog.schema()) : List.of(schemaLog.reference());
+    }
+
+    private static boolean isExclusive(final SchemaLog schemaLog, final Map<String, List<String>> exclusive) {
+        final List<String> databases = exclusive.getOrDefault(schemaLog.schema(), List.of());
+        return !databases.isEmpty() && databases.getFirst().equals(schemaLog.reference());
+    }
+
+    private void applyDatabase(final String database, final List<SchemaLog> logs,
+            final Map<String, List<String>> exclusive, final Tally tally) {
+        try {
+            final Optional<LogApplier.ApplySession> opened = this.appliers.open(database);
+            if (opened.isPresent()) {
+                try (LogApplier.ApplySession session = opened.get()) {
+                    for (final SchemaLog schemaLog : logs) {
+                        if (!tally.fenced) {
+                            applySchema(session, database, schemaLog, isExclusive(schemaLog, exclusive), tally);
+                        }
+                    }
+                }
+            }
+        } catch (final ProviderException | RuntimeException failure) {
+            failed(database, failure, tally);
+        }
+    }
+
+    /**
+     * Tells the instance group how far every database of each exclusive schema applied its log: the lowest position
+     * of them all, so the log keeps what a database still has to apply, with the reference's outcomes at once, so a
+     * client is answered without waiting for a subscriber; while a database's position is unknown, the position stays.
+     */
+    private void reportExclusive(final Map<String, List<String>> exclusive, final Tally tally) {
+        for (final Map.Entry<SchemaLog, Map<String, Long>> reached : tally.reached.entrySet()) {
+            final SchemaLog schemaLog = reached.getKey();
+            final long known = this.log.appliedPosition(schemaLog.reference(), schemaLog.schema());
+            final List<String> databases = databasesOf(schemaLog, exclusive);
+            final long lowest = reached.getValue().keySet().containsAll(databases)
+                    ? reached.getValue().values().stream().mapToLong(Long::longValue).min().orElse(known) : known;
+            final List<LogApplier.TransactionOutcome> outcomes = tally.outcomes.getOrDefault(schemaLog, List.of());
+            if (lowest > known || !outcomes.isEmpty()) {
+                this.log.applied(schemaLog.reference(), schemaLog.schema(), Math.max(lowest, known), outcomes);
+            }
+        }
     }
 
     /** @return whether a registration check is due: at the first run, and then once per interval at most */
@@ -227,41 +297,55 @@ public class BufferedBatchApplierUseCase {
         }
     }
 
-    private void applySchema(final LogApplier.ApplySession session, final SchemaLog schemaLog, final Tally tally)
-            throws ProviderException {
+    private void applySchema(final LogApplier.ApplySession session, final String database,
+            final SchemaLog schemaLog, final boolean exclusive, final Tally tally) throws ProviderException {
         long position = session.position(schemaLog.schema());
         for (int batches = 0; position < schemaLog.lastPosition() && batches < MAX_BATCHES_PER_RUN; ++batches) {
             final List<Logged> unapplied = this.log.after(schemaLog.reference(), schemaLog.schema(), position,
                     this.limits.maxTransactions());
             if (unapplied.isEmpty()) {
-                return;
+                break;
             }
             final BufferedApplyBatch batch = BufferedApplyBatch.of(unapplied, this.limits);
             final long started = System.nanoTime();
             final java.time.Instant now = this.clock.instant();
             final LogApplier.BatchApplied applied = session.apply(new LogApplier.Batch(schemaLog.schema(),
                     this.term.getAsLong(), batch.members().stream().map(logged -> member(logged, now)).toList()));
-            this.metrics.batch(schemaLog.reference(), schemaLog.schema(), applied,
-                    Duration.ofNanos(System.nanoTime() - started));
-            count(schemaLog, batch, applied, tally);
-            if (applied.position() > position) {
+            this.metrics.batch(database, schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
+            count(database, schemaLog, batch, applied, tally);
+            if (applied.position() > position && !exclusive) {
                 this.log.applied(schemaLog.reference(), schemaLog.schema(), applied.position(), session.outcomes(
                         schemaLog.schema(), this.log.appliedPosition(schemaLog.reference(), schemaLog.schema())));
             }
-            final Optional<LogApplier.StopKind> stopped = applied.stop().map(LogApplier.Stop::kind);
-            if (stopped.isPresent()) {
-                if (stopped.get() == LogApplier.StopKind.FENCED) {
-                    tally.fenced = true;
-                } else {
-                    tally.conflicts++;
-                }
-                return;
+            position = Math.max(position, applied.position());
+            if (stopped(applied, tally)) {
+                break;
             }
-            position = applied.position();
+        }
+        if (exclusive && !tally.fenced) {
+            tally.reached.computeIfAbsent(schemaLog, key -> new TreeMap<>()).put(database, position);
+            if (database.equals(schemaLog.reference())) {
+                tally.outcomes.put(schemaLog, session.outcomes(schemaLog.schema(),
+                        this.log.appliedPosition(schemaLog.reference(), schemaLog.schema())));
+            }
         }
     }
 
-    private void count(final SchemaLog schemaLog, final BufferedApplyBatch batch,
+    /** @return whether the batch stopped the schema's run, by a fence or a conflict */
+    private static boolean stopped(final LogApplier.BatchApplied applied, final Tally tally) {
+        final Optional<LogApplier.StopKind> stopped = applied.stop().map(LogApplier.Stop::kind);
+        if (stopped.isEmpty()) {
+            return false;
+        }
+        if (stopped.get() == LogApplier.StopKind.FENCED) {
+            tally.fenced = true;
+        } else {
+            tally.conflicts++;
+        }
+        return true;
+    }
+
+    private void count(final String database, final SchemaLog schemaLog, final BufferedApplyBatch batch,
             final LogApplier.BatchApplied applied, final Tally tally) {
         for (final LogApplier.MemberApplied member : applied.members()) {
             if (member.outcome() == LogApplier.Outcome.APPLIED) {
@@ -274,8 +358,8 @@ public class BufferedBatchApplierUseCase {
                 final String transactionId = batch.members().stream()
                         .filter(logged -> logged.position() == member.position()).findFirst()
                         .map(Logged::transactionId).orElse("");
-                final BufferedDeadLetter deadLetter = new BufferedDeadLetter(schemaLog.reference(),
-                        schemaLog.schema(), member.position(), transactionId, member.sqlState().orElse(""));
+                final BufferedDeadLetter deadLetter = new BufferedDeadLetter(database, schemaLog.schema(),
+                        member.position(), transactionId, member.sqlState().orElse(""));
                 LOGGER.log(System.Logger.Level.WARNING, deadLetter::warning);
                 this.announcements.announce(deadLetter);
             }
@@ -307,5 +391,7 @@ public class BufferedBatchApplierUseCase {
         private boolean fenced;
         private int ended;
         private final List<String> failed = new ArrayList<>();
+        private final Map<SchemaLog, Map<String, Long>> reached = new java.util.LinkedHashMap<>();
+        private final Map<SchemaLog, List<LogApplier.TransactionOutcome>> outcomes = new java.util.HashMap<>();
     }
 }

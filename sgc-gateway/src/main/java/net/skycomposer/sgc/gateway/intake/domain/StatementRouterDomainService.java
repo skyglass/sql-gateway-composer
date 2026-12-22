@@ -128,8 +128,11 @@ public final class StatementRouterDomainService {
         return named.stream().filter(configuration -> configuration.mode() == SchemaMode.REPLICABLE
                 || configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
                 .min(Comparator.comparing(SchemaConfiguration::schema))
-                .map(configuration -> notAvailableYet(Route.REPLICATE, configuration.schema(), reference,
-                        replicationIssue(configuration.mode())))
+                .map(configuration -> configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE
+                        && mode == WriteMode.ASYNCHRONOUS && analysis.kind() == StatementKind.WRITE
+                        ? RouteDecision.replicate(reference)
+                        : notAvailableYet(Route.REPLICATE, configuration.schema(), reference,
+                                replicationIssue(configuration.mode())))
                 .orElseGet(() -> mode == WriteMode.ASYNCHRONOUS ? RouteDecision.buffer(reference)
                         : RouteDecision.passThrough(reference));
     }

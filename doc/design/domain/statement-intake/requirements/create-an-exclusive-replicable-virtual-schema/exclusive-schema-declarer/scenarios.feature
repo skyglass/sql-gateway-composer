@@ -89,7 +89,7 @@ Feature: exclusive-schema-declarer
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
   # Needs: at
-  Scenario Outline: Refuse a write or a structure change until the schema's log is written, and pass a read
+  Scenario Outline: Refuse a structure change until the schema's log is written, refuse a write of a login that may not write, and pass a read
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy"
     When <client> runs "<statement>" through the gateway
     Then <outcome>
@@ -97,7 +97,7 @@ Feature: exclusive-schema-declarer
     Examples:
       | client | statement                                     | outcome                                                                        |
       | Dana   | CREATE TABLE bank.accounts (id INT PRIMARY KEY) | the statement is refused with error code "E-SGC-20", naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
-      | teller | INSERT INTO bank.accounts VALUES (1)            | the statement is refused with error code "E-SGC-20", naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
+      | teller | INSERT INTO bank.accounts VALUES (1)            | the statement is refused with SQLSTATE "42501" and error code "E-SGC-166" |
       | teller | SELECT count(*) FROM bank.notes                 | the read passes to "rewind-bank" and answers as PostgreSQL does            |
 
   @id:scn~statement-intake.exclusive-schema-declarer-marks-a-database-deviating-when-another-login-may-write~1

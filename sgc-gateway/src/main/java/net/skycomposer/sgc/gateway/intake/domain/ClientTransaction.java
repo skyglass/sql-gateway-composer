@@ -105,14 +105,25 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
     /**
      * One asynchronous write of a transaction.
      *
-     * @param sql        the statement as the client sent it
+     * @param sql        the statement as the client sent it, or as the gateway pinned it
      * @param parameters the text values of its bound parameters, {@code null} for SQL {@code NULL}
+     * @param decided    the parameters the gateway decided, by their index from 0, with what fills them (ADR-214)
      */
-    public record HeldWrite(String sql, List<String> parameters) {
+    public record HeldWrite(String sql, List<String> parameters,
+            java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided) {
         /** Copies the parameters, which may be {@code null}. */
         public HeldWrite {
             Objects.requireNonNull(sql, "sql");
             parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
+            decided = Collections.unmodifiableSortedMap(new java.util.TreeMap<>(decided));
+        }
+
+        /**
+         * @param sql        the statement as the client sent it
+         * @param parameters the text values of its bound parameters, {@code null} for SQL {@code NULL}
+         */
+        public HeldWrite(final String sql, final List<String> parameters) {
+            this(sql, parameters, new java.util.TreeMap<>());
         }
     }
 
