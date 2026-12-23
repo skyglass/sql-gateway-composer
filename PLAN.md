@@ -192,5 +192,9 @@ virtual schema is rewritten into typed slots by its database provider: one accep
 the session's login and schema pinned; what cannot be kept the same is refused with what to write instead, logged, and
 counted; `/* sgc: preview */` shows the rewrite; only a member, without its privileges, of a writer role may write,
 ADR-214).
+GH-108 `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql` (a declared exclusive replicable virtual
+schema takes writes and structure changes through its own log in object storage, applied once and in log order to the
+reference and every subscriber, under the owner role; a constraint violation answers PostgreSQL's SQLSTATE and names
+no value; a damaged chunk halts the log until it is restored; a former leader is fenced; a drop keeps the log, ADR-156).
 
 Planned, in order: [`doc/backlog/`](doc/backlog/) `001` to `025` with their dotted issues for OS-1, then `026` to `030`; `031` to `044` later (`018.5`, time-series schemas, is OS-1).

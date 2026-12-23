@@ -58,6 +58,10 @@
   `deviating`; a later grant to another writer turns readiness down. Writes wait for the transaction log, and the user
   guide shows the DBA's setup of the owner role.
 
+* Rewind Bank's teller writes an exclusive replicable virtual schema through the gateway: each write and structure
+  change enters the schema's own log in object storage and reaches the reference and every subscriber once, in log
+  order, with the same `now()` and `gen_random_uuid()` values. A constraint violation answers PostgreSQL's own SQLSTATE
+  without the value; a damaged log chunk halts the log and turns readiness down until it is restored.
 ## Features
 
 * GH-54: Probe Transaction Logs in Object Storage
@@ -83,6 +87,7 @@
 * GH-102: Prove That Logical Decoding Reveals Every Change of a PostgreSQL Table
 * GH-104: Create an Exclusive Replicable Virtual Schema
 * GH-106: Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
+* GH-108: Commit Writes to the Transaction Log and Apply Them to PostgreSQL
 
 ## Bug Fixes
 

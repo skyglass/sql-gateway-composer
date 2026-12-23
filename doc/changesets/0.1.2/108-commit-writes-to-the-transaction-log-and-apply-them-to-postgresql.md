@@ -1,4 +1,4 @@
-# Commit Writes to the Transaction Log and Apply Them to PostgreSQL
+# GH-108 Commit Writes to the Transaction Log and Apply Them to PostgreSQL
 
 **Milestone:** OS-1
 
@@ -255,8 +255,8 @@ and the same checksum on both databases is
 - [x] Add the module to the C4 views, the building block view, and the project's modules: the building block view and
   ADR-156 name the provider's log applier as the proprietary format's adapter in OS-1, and the module moved to
   `keep-the-transaction-log-in-iceberg-format`.
-- [ ] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run the product discovery review before committing a visible change.
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
 
 ## Trace Targets
 
@@ -286,3 +286,21 @@ reference project's plan and latest merges.
 | scales-without-architecture-change | FLAG | PASS | Answers come from outcome entries every instance reads; applies are fenced by the leader's term (ADR-52) | |
 | events-stay-the-source-of-truth | FLAG | PASS | The log is the only source; every database follows it | |
 | built-as-the-gateways-own-client | FLAG | PASS | Apply runs and dead letters are recorded and replayable | |
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| A constraint violation answers PostgreSQL's own SQLSTATE for a plain statement, a prepared execution, and the `COMMIT` of held writes, names no value, and no database keeps a row while the log marks it discarded | `scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1` (`ExclusiveWriteSubmitterUseCaseAcceptanceTest`, each shape through the gateway and straight to PostgreSQL, the same SQLSTATE, `E-SGC-170` with its mitigation; "neither database keeps a row of the write, and the schema's transaction log marks it discarded") | Verified |
+| A structure change runs as the apply login under `SET ROLE` of the owner role, and its table belongs to the owner role | `scn~statement-intake.exclusive-write-submitter-runs-a-structure-change-as-the-owner-role~1` (table `bank.notes` owned by `bank_owner` on both databases) | Verified |
+| A write with `now()`, `random()`, `gen_random_uuid()`, or `nextval()` applies the same rows on every database, also when replayed from the log's start, with the leader's acceptance time | `scn~statement-intake.exclusive-write-submitter-answers-a-write-from-its-outcome~1` (the same `id` and `booked_at` on both); `scn~replication.subscriber-applier-catches-up-a-database-that-was-down~1` (replay); `BufferedWriteLogPositionsTest`, `ExclusiveLogApplyPropertyTest` | Verified |
+| A write reaches the log once and then every database in order; a resend is applied once; a lost race is refused | `scn~replication.subscriber-applier-applies-the-log-to-every-database-of-an-exclusive-schema~1`, `scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1`, `scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1`; the lost race of a key: `BufferedWriteLogPositionsTest.refusesAnotherTransactionUnderALoggedKeyOnEveryPeerInCommitOrder`, `WriteIntakeAsynchronousWritesTest.refusesATransactionUnderAnotherOnesKeyAndCountsIt` | Verified |
+| A declared schema takes writes and structure changes, and a `CREATE TABLE` enters the log | `scn~statement-intake.exclusive-schema-declarer-routes-statements-into-a-declared-schema~1` (`CREATE TABLE bank.accounts` on both databases) | Verified |
+| A drop keeps the log objects for `sgc.gateway.buffer.retention`, and a new `CREATE` starts a new log with its own identity | `scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1`; `scn~log-apply.buffered-batch-applier-ends-the-registration-of-a-dropped-schema~1` | Verified |
+| Each new handler and producer has a test that redelivers and resends | `ObjectStorageBufferedWriteLogTest.answersAResendWithTheFirstTransactionsIdOnAnyInstance`, `BufferedWriteLogPositionsTest.changesNothingWhenTheEntryThatEndsOrHaltsALogIsDeliveredAgain`, the resend scenario, `ExclusiveLogApplyPropertyTest` | Verified |
+| A damaged or missing chunk halts the log at its first position, and no reader serves an entry at or after it | `scn~replication.subscriber-applier-halts-at-a-damaged-chunk~1` (changed and removed, readiness `E-SGC-177`, catch-up after the restore); `ObjectStorageLoggedAsynchronousWritesTest.haltsTheLogAtAChangedOrMissingBatchAndGoesOnOnceItIsRestored`, `BufferedWriteLogPositionsTest` | Verified |
+| An unreachable object storage refuses the waiting appends retryably with a mitigation; closing the log never waits for a heartbeat | `scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1` (`08001`); `WriteIntakeAsynchronousWritesTest` (`08001` only for an unreachable store); `ObjectStorageBufferedWriteLogTest.closingWritesThePendingBatchAtOnceWithoutWaitingForTheFlushInterval` | Verified |
+| A property test runs random sequences and checks the invariants after every step | `ExclusiveLogApplyPropertyTest` (20 seeds of 70 steps; applied once and in order, the position never moves back, a fenced leader changes nothing, a halted database applies nothing more, the runs account for every position) | Verified |
+| A canary value echoed by the database's error appears in no log, run, metric, event, or answer | `scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1`, its step "the answer, the gateway's log, its metrics, and its apply runs do not contain" | Verified |
+| `DatabaseNeutralityArchitectureTest` keeps PostgreSQL code inside the provider's modules | `DatabaseNeutralityArchitectureTest`, green in the recheck (997 gateway unit tests) | Verified |
+| The demo slice's documents or generated artifacts exist and are traced | the Demo Slice runs on Rewind Bank's `bank.transfers` in the scenarios above; OpenFastTrace green in the recheck and the document check; `scripts/local-ci.sh --affected` (10.5 min, its one failure fixed in `738b6a8`), then the recheck (997 gateway unit tests, 77 scenarios, `GatewayApplicationIT`, 6.1 min), coverage 92.7% of 37 changed classes, Grype without findings, Sonar with the branch's 30 findings fixed and 8 older ones outside it left | Verified |
