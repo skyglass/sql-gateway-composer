@@ -85,6 +85,11 @@ class WriteIntakeAsynchronousWritesTest {
                 new net.skycomposer.sgc.storage.ObjectStorageUnavailableException(
                         net.skycomposer.sgc.storage.ObjectStorage.BucketState.UNREACHABLE, "E-OBJ-2: gone"))), WRITE))
                 .isEqualTo(new GatewayAnswer.Refused("08001", "E-SGC-115: wrapped"));
+        assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalStateException("E-SGC-105: claimed",
+                new net.skycomposer.sgc.storage.ObjectStorageUnavailableException(
+                        net.skycomposer.sgc.storage.ObjectStorage.BucketState.CLAIMED_BY_ANOTHER_INSTALLATION,
+                        "E-SGC-116: another installation"))), WRITE))
+                .isEqualTo(new GatewayAnswer.Refused("58000", "E-SGC-105: claimed"));
     }
 
     @Test

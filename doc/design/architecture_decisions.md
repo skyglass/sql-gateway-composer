@@ -2987,6 +2987,9 @@ gateway's `replication` module, on the storage port of ADR-155 (maintainer, 2026
 * **PostgreSQL adapters of both formats** read the entries and apply them to a PostgreSQL database, each with its
   processed position in the same transaction (ADR-118) and the checksum verified (ADR-80). They form the module
   `sgc-database-postgresql-transaction-logs`, part of the PostgreSQL provider's distribution and kept as a separate Maven module for now.
+  In OS-1 the proprietary format's adapter is the PostgreSQL provider's log applier in `sgc-database-postgresql`, which
+  applies a buffered schema's write log too (GH-108, maintainer, 2026-12-23: "confirm all"); the module is created with
+  the Iceberg format's adapter (`keep-the-transaction-log-in-iceberg-format`).
 
 The write log of a buffered schema (ADR-149) uses the same proprietary format and writer.
 

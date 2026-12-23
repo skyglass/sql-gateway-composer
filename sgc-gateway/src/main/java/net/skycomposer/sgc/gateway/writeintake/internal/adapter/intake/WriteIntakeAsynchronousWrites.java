@@ -168,7 +168,8 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
             return LIMIT_EXCEEDED;
         }
         for (Throwable each = cause; each != null; each = each.getCause()) {
-            if (each instanceof net.skycomposer.sgc.storage.ObjectStorageUnavailableException) {
+            if (each instanceof net.skycomposer.sgc.storage.ObjectStorageUnavailableException unavailable
+                    && unavailable.reason() == net.skycomposer.sgc.storage.ObjectStorage.BucketState.UNREACHABLE) {
                 return UNREACHABLE;
             }
         }
