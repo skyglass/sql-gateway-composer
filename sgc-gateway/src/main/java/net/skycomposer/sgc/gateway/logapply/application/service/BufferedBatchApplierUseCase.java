@@ -310,34 +310,16 @@ public class BufferedBatchApplierUseCase {
 
     private void applySchema(final LogApplier.ApplySession session, final String database,
             final SchemaLog schemaLog, final boolean exclusive, final Tally tally) throws ProviderException {
-        long position = session.position(schemaLog.schema());
         final boolean follows = exclusive && !database.equals(schemaLog.reference());
-        final Map<Long, LogApplier.TransactionOutcome> decided = follows ? referenceOutcomes(schemaLog, tally) : Map.of();
-        for (int batches = 0; position < schemaLog.lastPosition() && batches < MAX_BATCHES_PER_RUN; ++batches) {
-            final List<Logged> unapplied = follows ? decidedPrefix(this.log.afterFromStorage(schemaLog.reference(),
-                    schemaLog.schema(), position, this.limits.maxTransactions()), decided)
-                    : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
-            if (unapplied.isEmpty()) {
-                break;
-            }
-            final BufferedApplyBatch batch = BufferedApplyBatch.of(unapplied, this.limits);
-            final long started = System.nanoTime();
-            final java.time.Instant now = this.clock.instant();
-            final LogApplier.BatchApplied applied = session.apply(new LogApplier.Batch(schemaLog.schema(),
-                    this.term.getAsLong(), batch.members().stream()
-                            .map(logged -> follows ? following(logged, decided.get(logged.position()))
-                                    : member(logged, now))
-                            .toList(), exclusive));
-            this.metrics.batch(database, schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
-            count(database, schemaLog, batch, applied, tally);
-            if (applied.position() > position && !exclusive) {
-                this.log.applied(schemaLog.reference(), schemaLog.schema(), applied.position(), session.outcomes(
-                        schemaLog.schema(), this.log.appliedPosition(schemaLog.reference(), schemaLog.schema())));
-            }
+        final SchemaRun run = new SchemaRun(session, database, schemaLog, exclusive, follows,
+                follows ? referenceOutcomes(schemaLog, tally) : Map.of(), tally);
+        long position = session.position(schemaLog.schema());
+        int batches = 0;
+        List<Logged> unapplied = unapplied(run, position, batches);
+        while (!unapplied.isEmpty()) {
+            final LogApplier.BatchApplied applied = applyBatch(run, unapplied, position);
             position = Math.max(position, applied.position());
-            if (stopped(applied, tally)) {
-                break;
-            }
+            unapplied = stopped(applied, tally) ? List.of() : unapplied(run, position, ++batches);
         }
         if (exclusive && !tally.fenced) {
             tally.reached.computeIfAbsent(schemaLog, key -> new TreeMap<>()).put(database, position);
@@ -346,6 +328,49 @@ public class BufferedBatchApplierUseCase {
                         this.log.appliedPosition(schemaLog.reference(), schemaLog.schema())));
             }
         }
+    }
+
+    /**
+     * One schema's apply on one database in a run: the database's session, whether the schema is exclusive and the
+     * database follows its reference, the reference's outcomes it follows, and the run's tally.
+     */
+    private record SchemaRun(LogApplier.ApplySession session, String database, SchemaLog schemaLog, boolean exclusive,
+            boolean follows, Map<Long, LogApplier.TransactionOutcome> decided, Tally tally) {
+    }
+
+    /**
+     * @return the next transactions of the schema's log the database has not applied, up to a batch; none once the
+     *         database applied the log or the run applied its batches
+     */
+    private List<Logged> unapplied(final SchemaRun run, final long position, final int batches) {
+        final SchemaLog schemaLog = run.schemaLog();
+        if (position >= schemaLog.lastPosition() || batches >= MAX_BATCHES_PER_RUN) {
+            return List.of();
+        }
+        return run.follows() ? decidedPrefix(this.log.afterFromStorage(schemaLog.reference(), schemaLog.schema(),
+                position, this.limits.maxTransactions()), run.decided())
+                : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
+    }
+
+    /** Applies a batch of the transactions to the database, counts it, and reports a buffered schema's position. */
+    private LogApplier.BatchApplied applyBatch(final SchemaRun run, final List<Logged> unapplied, final long position)
+            throws ProviderException {
+        final SchemaLog schemaLog = run.schemaLog();
+        final BufferedApplyBatch batch = BufferedApplyBatch.of(unapplied, this.limits);
+        final long started = System.nanoTime();
+        final java.time.Instant now = this.clock.instant();
+        final LogApplier.BatchApplied applied = run.session().apply(new LogApplier.Batch(schemaLog.schema(),
+                this.term.getAsLong(), batch.members().stream()
+                        .map(logged -> run.follows() ? following(logged, run.decided().get(logged.position()))
+                                : member(logged, now))
+                        .toList(), run.exclusive()));
+        this.metrics.batch(run.database(), schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
+        count(run.database(), schemaLog, batch, applied, run.tally());
+        if (applied.position() > position && !run.exclusive()) {
+            this.log.applied(schemaLog.reference(), schemaLog.schema(), applied.position(), run.session().outcomes(
+                    schemaLog.schema(), this.log.appliedPosition(schemaLog.reference(), schemaLog.schema())));
+        }
+        return applied;
     }
 
     /** @return whether the batch stopped the schema's run, by a fence or a conflict */

@@ -109,14 +109,15 @@ public class ExclusiveSchemaDeclarerUseCase {
                 .map(SchemaDeclaration::configuration).filter(configuration -> configuration.schema().equals(schema)
                         && configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
                 .findFirst();
-        if (declared.isEmpty() || declared.get().logIdentity().isEmpty()) {
+        final Optional<String> identity = declared.flatMap(SchemaConfiguration::logIdentity);
+        if (identity.isEmpty()) {
             return Optional.empty();
         }
         try {
-            this.logs.end(declared.get().reference(), schema, declared.get().logIdentity().get())
+            this.logs.end(declared.orElseThrow().reference(), schema, identity.get())
                     .get(END_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
             return Optional.empty();
-        } catch (final InterruptedException exception) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return Optional.of(this.rules.logNotEnded(schema, "interrupted"));
         } catch (final java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException exception) {

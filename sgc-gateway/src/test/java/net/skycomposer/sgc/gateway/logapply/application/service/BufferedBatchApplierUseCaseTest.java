@@ -360,16 +360,16 @@ class BufferedBatchApplierUseCaseTest {
     void keepsTheLogForADatabaseThatWasDownAndStillAnswersFromTheReference() {
         this.lastPositions.put("rewind-bank/bank", 3L);
         this.unreachable.add("rewind-bank-copy");
-        final BufferedBatchApplierUseCase applier = exclusiveApplier();
+        final BufferedBatchApplierUseCase exclusive = exclusiveApplier();
 
-        final BufferedBatchApplierUseCase.Run down = applier.applyAll();
+        final BufferedBatchApplierUseCase.Run down = exclusive.applyAll();
 
         assertThat(down.failedReferences()).containsExactly("rewind-bank-copy");
         assertThat(this.reported).containsExactly("rewind-bank/bank@0");
         assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L);
 
         this.unreachable.clear();
-        applier.applyAll();
+        exclusive.applyAll();
 
         assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 3L);
         assertThat(this.reported).last().isEqualTo("rewind-bank/bank@3");

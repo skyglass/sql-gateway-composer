@@ -127,21 +127,25 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
             field(sha256, write.sql());
             sha256.update(ByteBuffer.allocate(4).putInt(write.parameters().size()).array());
             for (int index = 0; index < write.parameters().size(); ++index) {
-                final String parameter = write.parameters().get(index);
-                final SlotKind decided = write.decided().get(index);
-                if (decided != null) {
-                    // a value the gateway decides differs on a resend, which is still the same transaction
-                    sha256.update((byte) 2);
-                    field(sha256, decided.name());
-                } else {
-                    sha256.update((byte) (parameter == null ? 0 : 1));
-                    if (parameter != null) {
-                        field(sha256, parameter);
-                    }
-                }
+                parameter(sha256, write, index);
             }
         }
         return HexFormat.of().formatHex(sha256.digest());
+    }
+
+    private static void parameter(final MessageDigest sha256, final Write write, final int index) {
+        final String parameter = write.parameters().get(index);
+        final SlotKind decided = write.decided().get(index);
+        if (decided != null) {
+            // a value the gateway decides differs on a resend, which is still the same transaction
+            sha256.update((byte) 2);
+            field(sha256, decided.name());
+        } else {
+            sha256.update((byte) (parameter == null ? 0 : 1));
+            if (parameter != null) {
+                field(sha256, parameter);
+            }
+        }
     }
 
     private static void field(final MessageDigest sha256, final String text) {

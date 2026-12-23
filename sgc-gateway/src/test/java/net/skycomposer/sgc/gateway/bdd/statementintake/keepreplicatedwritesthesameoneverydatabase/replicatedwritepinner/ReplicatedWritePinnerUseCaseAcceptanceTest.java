@@ -311,10 +311,6 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     }
 
     /**
-     * @param who the login, the DBA's or the teller's
-     * @return a session through the gateway on the reference
-     */
-    /**
      * Creates a login role with the scenario's password, which holds nothing.
      *
      * @param role the role
@@ -338,6 +334,10 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         return this.teller.throughTheGateway(who, port, REFERENCE);
     }
 
+    /**
+     * @param who the login, the DBA's or the teller's
+     * @return a session through the gateway on the reference
+     */
     public Connection login(final String who) throws SQLException {
         if (SharedTestDatabase.DBA.equals(who)) {
             final Properties login = new Properties();

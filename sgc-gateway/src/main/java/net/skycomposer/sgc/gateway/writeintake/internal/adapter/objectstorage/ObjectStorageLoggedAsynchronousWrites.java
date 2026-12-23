@@ -196,18 +196,17 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     private Optional<IntakeBatch> checked(final String reference, final String schema, final String objectKey) {
         final Inspection inspection = inspect(objectKey);
-        if (inspection.damage().isPresent()) {
-            final String damage = inspection.damage().get();
-            this.positions.firstPosition(reference, schema, objectKey).ifPresent(position -> this.group.propose(
-                    BufferedWriteLogPositions.HALT_KIND, "halt/" + objectKey + "/" + java.util.UUID.randomUUID(),
-                    BufferedWriteLogHalts.entry(new BufferedWriteLogPositions.Halt(reference, schema, position,
-                            objectKey, damage), false))
-                    .exceptionally(failure -> {
-                        LOG.log(System.Logger.Level.DEBUG, "The halt of {0} is proposed again at the next read: {1}",
-                                schema, failure.getMessage());
-                        return 0L;
-                    }));
-        }
+        inspection.damage().ifPresent(damage -> this.positions.firstPosition(reference, schema, objectKey)
+                .ifPresent(position -> this.group.propose(BufferedWriteLogPositions.HALT_KIND,
+                        "halt/" + objectKey + "/" + java.util.UUID.randomUUID(),
+                        BufferedWriteLogHalts.entry(new BufferedWriteLogPositions.Halt(reference, schema, position,
+                                objectKey, damage), false))
+                        .exceptionally(failure -> {
+                            LOG.log(System.Logger.Level.DEBUG,
+                                    "The halt of {0} is proposed again at the next read: {1}", schema,
+                                    failure.getMessage());
+                            return 0L;
+                        })));
         return inspection.batch();
     }
 
@@ -230,7 +229,7 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         }
         try {
             return new Inspection(Optional.of(IntakeBatch.readContent(objectKey, content.get())), Optional.empty());
-        } catch (final IllegalStateException malformed) {
+        } catch (final IllegalStateException _) {
             return new Inspection(Optional.empty(), Optional.of("changed"));
         }
     }

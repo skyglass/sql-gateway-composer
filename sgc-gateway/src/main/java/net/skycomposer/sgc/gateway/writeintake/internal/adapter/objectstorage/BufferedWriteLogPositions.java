@@ -124,14 +124,6 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     }
 
     /**
-     * A transaction committed in a schema's log.
-     *
-     * @param position      its position in its schema's log, from 1
-     * @param transactionId its ID
-     * @param objectKey     the key of its batch's object
-     * @param ordinal       its place in the batch, from 0
-     */
-    /**
      * The halt of a schema's log at a batch object that is missing or changed in object storage: no database applies
      * an entry at or after its position until the object is back as it was committed.
      *
@@ -144,6 +136,14 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     record Halt(String reference, String schema, long position, String objectKey, String damage) {
     }
 
+    /**
+     * A transaction committed in a schema's log.
+     *
+     * @param position      its position in its schema's log, from 1
+     * @param transactionId its ID
+     * @param objectKey     the key of its batch's object
+     * @param ordinal       its place in the batch, from 0
+     */
     record Committed(long position, String transactionId, String objectKey, int ordinal, long acceptedAt) {
         Committed(final long position, final String transactionId, final String objectKey, final int ordinal) {
             this(position, transactionId, objectKey, ordinal, 0);
@@ -684,20 +684,25 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             }
             writeProducers(out);
             writeAcceptanceTimes(out);
-            out.writeInt(this.ended.size());
-            for (final String identity : this.ended) {
-                IntakeBatch.writeText(out, identity);
-            }
-            out.writeInt(this.digests.size());
-            for (final Map.Entry<String, String> digest : this.digests.entrySet()) {
-                IntakeBatch.writeText(out, digest.getKey());
-                IntakeBatch.writeText(out, digest.getValue());
-            }
-            out.writeInt(this.halts.size());
-            for (final Halt halt : this.halts.values()) {
-                BufferedWriteLogHalts.writeHalt(out, halt);
-            }
+            writeEndsAndChecks(out);
         });
+    }
+
+    /** Writes the ended log identities of format 9, and the checksums and halts of format 10. */
+    private void writeEndsAndChecks(final DataOutputStream out) throws IOException {
+        out.writeInt(this.ended.size());
+        for (final String identity : this.ended) {
+            IntakeBatch.writeText(out, identity);
+        }
+        out.writeInt(this.digests.size());
+        for (final Map.Entry<String, String> digest : this.digests.entrySet()) {
+            IntakeBatch.writeText(out, digest.getKey());
+            IntakeBatch.writeText(out, digest.getValue());
+        }
+        out.writeInt(this.halts.size());
+        for (final Halt halt : this.halts.values()) {
+            BufferedWriteLogHalts.writeHalt(out, halt);
+        }
     }
 
     private void writeAcceptanceTimes(final DataOutputStream out) throws IOException {

@@ -64,6 +64,8 @@ public class StatementForwarderUseCase {
     private static final Set<String> TWO_WORD_OBJECTS = Set.of("MATERIALIZED", "FOREIGN", "EVENT", "TEXT");
     private static final String REGISTRAR = "gateway";
     private static final String ROLLBACK = "ROLLBACK";
+    /** The command tag of a transaction's end that took its writes. */
+    private static final String COMMIT_TAG = "COMMIT";
 
     private final StatementGrammar grammar;
     private final SchemaConfigurations configurations;
@@ -304,22 +306,12 @@ public class StatementForwarderUseCase {
         if (analysis.kind() == StatementKind.DDL) {
             this.checks.structuresChanged(session.reference(), schemas);
         }
-        ClientTransaction next = current;
-        if (open && writes(analysis, decision)) {
-            final ClientTransaction.Step chosen = current.choose(mode);
-            final Optional<Refusal> refusal = chosen.refusal();
-            if (refusal.isPresent()) {
-                return refused(refusal.get(), chosen.transaction(), open);
-            }
-            next = chosen.transaction();
-            if (mode == WriteMode.SYNCHRONOUS && decision.route() == Route.PASS_THROUGH) {
-                final ClientTransaction.Step direct = next.writesDirectly();
-                if (direct.refusal().isPresent()) {
-                    return refused(direct.refusal().get(), direct.transaction(), open);
-                }
-                next = direct.transaction();
-            }
+        final ClientTransaction.Step moded = writeMode(current, open, analysis, decision, mode);
+        final Optional<Refusal> notModed = moded.refusal();
+        if (notModed.isPresent()) {
+            return refused(notModed.get(), moded.transaction(), open);
         }
+        final ClientTransaction next = moded.transaction();
         if (decision.route() == Route.BUFFER) {
             final String reference = decision.reference().orElse(session.reference());
             final ClientTransaction afterwards = next;
@@ -337,6 +329,22 @@ public class StatementForwarderUseCase {
         final Use use = new Use(decision.reference().orElse(session.reference()), schemas, analysis.kind(), open);
         return decision.refusal().map(refusal -> refused(new Refusal(NOT_SUPPORTED, refusal), afterwards, open))
                 .orElseGet(() -> Decided.passes(afterwards, use));
+    }
+
+    /**
+     * @return the transaction once a write in a transaction block chose its write mode, a synchronous write that passes
+     *         through writing the database directly; or the refusal of the step that could not be taken
+     */
+    private static ClientTransaction.Step writeMode(final ClientTransaction current, final boolean open,
+            final StatementAnalysis analysis, final RouteDecision decision, final WriteMode mode) {
+        if (!open || !writes(analysis, decision)) {
+            return new ClientTransaction.Step(current, Optional.empty());
+        }
+        final ClientTransaction.Step chosen = current.choose(mode);
+        if (chosen.refusal().isPresent() || mode != WriteMode.SYNCHRONOUS || decision.route() != Route.PASS_THROUGH) {
+            return chosen;
+        }
+        return chosen.transaction().writesDirectly();
     }
 
     /** @return the refusal of a write into an exclusive replicable virtual schema that is not kept the same */
@@ -415,7 +423,7 @@ public class StatementForwarderUseCase {
         final List<String> parameters = statement.parameters().orElse(List.of());
         if (decision.route() == Route.REPLICATE && !decision.isRefused()) {
             return replicated(sql, analysis, schemas.first(), decision.reference().orElse(session.reference()),
-                    parameters, marker, session, role, searchPath, current, open);
+                    parameters, marker, new Turn(session, role, searchPath, current, open));
         }
         if (decision.route() != Route.BUFFER) {
             return refused(new Refusal(NOT_SUPPORTED, ErrorMessage.error("E-SGC-108")
@@ -435,8 +443,8 @@ public class StatementForwarderUseCase {
         if (denied.isPresent()) {
             return refused(new Refusal(denied.get().sqlState(), denied.get().message()), current, open);
         }
-        return taken(reference, schemas.first(), new ClientTransaction.HeldWrite(sql, parameters), marker, role,
-                searchPath, current, open, WriteMode.ASYNCHRONOUS);
+        return taken(reference, schemas.first(), new ClientTransaction.HeldWrite(sql, parameters), marker,
+                new Turn(session, role, searchPath, current, open), WriteMode.ASYNCHRONOUS);
     }
 
     /**
@@ -447,8 +455,12 @@ public class StatementForwarderUseCase {
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     private Decided replicated(final String sql, final StatementAnalysis analysis, final String schema,
             final String reference, final List<String> parameters, final Optional<WriteModeMarker> marker,
-            final ClientSession session, final SessionRole role, final SessionSearchPath searchPath,
-            final ClientTransaction current, final boolean open) {
+            final Turn turn) {
+        final ClientSession session = turn.session();
+        final SessionRole role = turn.role();
+        final SessionSearchPath searchPath = turn.searchPath();
+        final ClientTransaction current = turn.current();
+        final boolean open = turn.open();
         final boolean structure = analysis.kind() == StatementKind.DDL;
         final ClientTransaction.HeldWrite write;
         if (structure) {
@@ -469,10 +481,10 @@ public class StatementForwarderUseCase {
         }
         final WriteMode mode = current.modeOf(marker);
         if (open) {
-            return taken(reference, schema, write, marker, role, searchPath, current, open, mode);
+            return taken(reference, schema, write, marker, turn, mode);
         }
         if (mode == WriteMode.ASYNCHRONOUS) {
-            return taken(reference, schema, write, marker, role, searchPath, current, false, mode);
+            return taken(reference, schema, write, marker, turn.closed(), mode);
         }
         final Duration deadline = marker.flatMap(WriteModeMarker::deadline).orElse(this.synchronousTimeout);
         final AsynchronousWrites.Appended appended = this.writes.append(new AsynchronousWrites.AsynchronousTransaction(
@@ -541,7 +553,7 @@ public class StatementForwarderUseCase {
         if (!STRUCTURE_VERBS.contains(verb)) {
             return verb;
         }
-        words.removeIf(word -> STRUCTURE_MODIFIERS.contains(word));
+        words.removeIf(STRUCTURE_MODIFIERS::contains);
         if (words.isEmpty()) {
             return verb;
         }
@@ -560,10 +572,25 @@ public class StatementForwarderUseCase {
         return tag.substring(0, tag.lastIndexOf(' ') + 1) + rows;
     }
 
+    /**
+     * The session a statement runs in, as the statement found it: its login, role, search path, and transaction, and
+     * whether a transaction block is open.
+     */
+    private record Turn(ClientSession session, SessionRole role, SessionSearchPath searchPath,
+            ClientTransaction current, boolean open) {
+        /** @return the same session in autocommit */
+        Turn closed() {
+            return new Turn(this.session, this.role, this.searchPath, this.current, false);
+        }
+    }
+
     /** Takes an asynchronous write into its schema's write log in autocommit, or holds it until its transaction ends. */
     private Decided taken(final String reference, final String schema, final ClientTransaction.HeldWrite write,
-            final Optional<WriteModeMarker> marker, final SessionRole role, final SessionSearchPath searchPath,
-            final ClientTransaction current, final boolean open, final WriteMode mode) {
+            final Optional<WriteModeMarker> marker, final Turn turn, final WriteMode mode) {
+        final SessionRole role = turn.role();
+        final SessionSearchPath searchPath = turn.searchPath();
+        final ClientTransaction current = turn.current();
+        final boolean open = turn.open();
         if (!open) {
             final AsynchronousWrites.Appended appended = this.writes.append(
                     new AsynchronousWrites.AsynchronousTransaction(reference, schema,
@@ -613,13 +640,13 @@ public class StatementForwarderUseCase {
                 logIdentity(held.schema())));
         if (synchronous) {
             final GatewayAnswer answer = answered(appended, held.reference(), held.schema(), deadline.orElseThrow(),
-                    "COMMIT", "");
+                    COMMIT_TAG, "");
             return Decided.answers(new GatewayAnswer.EndsTransaction(answer instanceof GatewayAnswer.Completed
-                    ? "COMMIT" : ROLLBACK, answer), ended);
+                    ? COMMIT_TAG : ROLLBACK, answer), ended);
         }
         if (appended.answer() instanceof final GatewayAnswer.Accepted accepted) {
-            return Decided.appended(appended, new GatewayAnswer.EndsTransaction("COMMIT",
-                    new GatewayAnswer.Accepted("COMMIT", accepted.warning())), ended,
+            return Decided.appended(appended, new GatewayAnswer.EndsTransaction(COMMIT_TAG,
+                    new GatewayAnswer.Accepted(COMMIT_TAG, accepted.warning())), ended,
                     new OwnAsynchronousWrites.Awaited.Log(held.reference(), held.schema()));
         }
         return Decided.answers(new GatewayAnswer.EndsTransaction(ROLLBACK, appended.answer()), ended);

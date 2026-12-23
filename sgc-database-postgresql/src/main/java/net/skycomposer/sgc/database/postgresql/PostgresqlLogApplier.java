@@ -287,8 +287,9 @@ final class PostgresqlLogApplier implements LogApplier {
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
         private Optional<MemberApplied> applyMember(final String bufferedSchema, final Member member)
                 throws SQLException {
-            if (member.deadLetter().isPresent()) {
-                final DeadLetter kept = member.deadLetter().get();
+            final Optional<DeadLetter> deadLetter = member.deadLetter();
+            if (deadLetter.isPresent()) {
+                final DeadLetter kept = deadLetter.get();
                 keep(bufferedSchema, member, kept.sqlState(), kept.message());
                 return Optional.of(new MemberApplied(member.position(), Outcome.DEAD_LETTER, 0,
                         Optional.of(kept.sqlState()), Optional.of(kept.message())));
@@ -474,14 +475,16 @@ final class PostgresqlLogApplier implements LogApplier {
                     .append(",\"transaction_id\":");
             text(json, member.transactionId());
             json.append(",\"idempotency_key\":");
-            if (member.idempotencyKey().isPresent()) {
-                text(json, member.idempotencyKey().get());
+            final Optional<String> key = member.idempotencyKey();
+            if (key.isPresent()) {
+                text(json, key.get());
             } else {
                 json.append("null");
             }
             json.append(",\"row_counts\":").append(done.rowCounts().toString().replace(" ", "")).append(",\"sqlstate\":");
-            if (done.sqlState().isPresent()) {
-                text(json, done.sqlState().get());
+            final Optional<String> sqlState = done.sqlState();
+            if (sqlState.isPresent()) {
+                text(json, sqlState.get());
             } else {
                 json.append("null");
             }

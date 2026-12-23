@@ -141,7 +141,8 @@ class IntakeBatchTest {
     void refusesAWriteWhoseDecidedSlotIsOutsideItsParameters() {
         final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
                 java.util.Map.of(3, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_NUMBER));
-        assertThatThrownBy(() -> new AsynchronousTransaction.Write("DELETE FROM t WHERE id = $1", List.of("1"), decided))
+        final List<String> parameters = List.of("1");
+        assertThatThrownBy(() -> new AsynchronousTransaction.Write("DELETE FROM t WHERE id = $1", parameters, decided))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

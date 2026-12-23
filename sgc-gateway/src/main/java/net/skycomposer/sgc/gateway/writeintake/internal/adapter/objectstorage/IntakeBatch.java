@@ -146,16 +146,7 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 writeText(out, transaction.role());
                 out.writeInt(transaction.writes().size());
                 for (final AsynchronousTransaction.Write write : transaction.writes()) {
-                    writeText(out, write.sql());
-                    out.writeInt(write.parameters().size());
-                    for (final String parameter : write.parameters()) {
-                        writeOptional(out, parameter);
-                    }
-                    out.writeInt(write.decided().size());
-                    for (final java.util.Map.Entry<Integer, SlotKind> decided : write.decided().entrySet()) {
-                        out.writeInt(decided.getKey());
-                        writeText(out, decided.getValue().name());
-                    }
+                    writeWrite(out, write);
                 }
                 out.writeBoolean(transaction.deadline().isPresent());
                 if (transaction.deadline().isPresent()) {
@@ -164,6 +155,20 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 out.writeBoolean(transaction.answered());
             }
         });
+    }
+
+    private static void writeWrite(final DataOutputStream out, final AsynchronousTransaction.Write write)
+            throws IOException {
+        writeText(out, write.sql());
+        out.writeInt(write.parameters().size());
+        for (final String parameter : write.parameters()) {
+            writeOptional(out, parameter);
+        }
+        out.writeInt(write.decided().size());
+        for (final java.util.Map.Entry<Integer, SlotKind> decided : write.decided().entrySet()) {
+            out.writeInt(decided.getKey());
+            writeText(out, decided.getValue().name());
+        }
     }
 
     /** @return the bytes of the batch's metadata, which the instance group commits */
@@ -203,12 +208,6 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
     }
 
     /**
-     * @param objectKey the key the bytes were read from
-     * @param content   the bytes of a batch's object
-     * @return the batch
-     * @throws IllegalStateException with {@code E-SGC-103} when the bytes are no batch
-     */
-    /**
      * @param content the bytes of a batch's object
      * @return their SHA-256 in hexadecimal
      */
@@ -221,6 +220,12 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
         }
     }
 
+    /**
+     * @param objectKey the key the bytes were read from
+     * @param content   the bytes of a batch's object
+     * @return the batch
+     * @throws IllegalStateException with {@code E-SGC-103} when the bytes are no batch
+     */
     static IntakeBatch readContent(final String objectKey, final byte[] content) {
         return read(content, in -> {
             final int format = in.readInt();
@@ -264,13 +269,13 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 final int index = in.readInt();
                 try {
                     decided.put(index, SlotKind.valueOf(readText(in)));
-                } catch (final IllegalArgumentException unknown) {
+                } catch (final IllegalArgumentException _) {
                     throw malformed(null);
                 }
             }
             try {
                 writes.add(new AsynchronousTransaction.Write(sql, parameters, decided));
-            } catch (final IllegalArgumentException outside) {
+            } catch (final IllegalArgumentException _) {
                 throw malformed(null);
             }
         }
@@ -293,20 +298,24 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
             final int count = in.readInt();
             final List<Entry> entries = new ArrayList<>(count);
             for (int number = 0; number < count; ++number) {
-                final String transactionId = readText(in);
-                final String reference = readText(in);
-                final String schema = readText(in);
-                final Optional<String> key = Optional.ofNullable(readOptional(in));
-                final Optional<String> digest = format == 1 ? Optional.empty() : Optional.ofNullable(readOptional(in));
-                final Optional<String> role = format < 3 ? Optional.empty() : Optional.ofNullable(readOptional(in));
-                final Optional<ProducerMark> mark = readMark(in, format);
-                final Optional<String> identity = format < 6 ? Optional.empty() : Optional.ofNullable(readOptional(in));
-                entries.add(new Entry(transactionId, reference, schema, key, digest, role, mark, identity));
+                entries.add(readEntry(in, format));
             }
             final Optional<String> contentDigest = format < 7 ? Optional.empty()
                     : Optional.ofNullable(readOptional(in));
             return new Metadata(objectKey, entries, proposedAt, contentDigest);
         });
+    }
+
+    private static Entry readEntry(final DataInputStream in, final int format) throws IOException {
+        final String transactionId = readText(in);
+        final String reference = readText(in);
+        final String schema = readText(in);
+        final Optional<String> key = Optional.ofNullable(readOptional(in));
+        final Optional<String> digest = format == 1 ? Optional.empty() : Optional.ofNullable(readOptional(in));
+        final Optional<String> role = format < 3 ? Optional.empty() : Optional.ofNullable(readOptional(in));
+        final Optional<ProducerMark> mark = readMark(in, format);
+        final Optional<String> identity = format < 6 ? Optional.empty() : Optional.ofNullable(readOptional(in));
+        return new Entry(transactionId, reference, schema, key, digest, role, mark, identity);
     }
 
     private static Optional<ProducerMark> readMark(final DataInputStream in, final int format) throws IOException {

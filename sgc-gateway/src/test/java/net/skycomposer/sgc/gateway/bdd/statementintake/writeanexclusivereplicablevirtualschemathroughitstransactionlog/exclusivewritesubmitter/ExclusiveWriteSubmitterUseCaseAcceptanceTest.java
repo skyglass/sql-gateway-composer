@@ -163,7 +163,7 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     }
 
     @Given("{string} holds a row with id {string}")
-    public void theTableHoldsARow(final String table, final String id) throws SQLException {
+    public void theTableHoldsARow(final String table, final String id) {
         final Answer written = this.pinner.run("teller", "INSERT INTO " + table + " (id, amount, booked_at) VALUES ('" + id
                 + "', 1, now())");
         assertThat((Throwable) written.error()).isNull();
@@ -478,8 +478,8 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
         assertThat(identityAfter).isNotBlank().isNotEqualTo(this.identityBefore);
         final net.skycomposer.sgc.gateway.LoggedAsynchronousWrites logs = this.application
                 .getBean(net.skycomposer.sgc.gateway.LoggedAsynchronousWrites.class);
-        assertThat(logs.after(REFERENCE, SCHEMA, 0, 1_000)).extracting("transactionId")
-                .doesNotContain(this.transactionId);
+        assertThat(logs.after(REFERENCE, SCHEMA, 0, 1_000).stream()
+                .noneMatch(logged -> logged.transactionId().equals(this.transactionId))).isTrue();
         Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(4))
                 .pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
                     for (final String database : List.of(REFERENCE, SUBSCRIBER)) {
@@ -548,7 +548,8 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
 
     @Then("{string} and {string} each hold the row once")
     public void eachHoldsTheRowOnce(final String reference, final String subscriber) {
-        final String id = this.firstSql.replaceAll("(?s).*VALUES \\('([^']+)'.*", "$1");
+        final int start = this.firstSql.indexOf("VALUES ('") + "VALUES ('".length();
+        final String id = this.firstSql.substring(start, this.firstSql.indexOf('\'', start));
         Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
             for (final String database : List.of(reference, subscriber)) {
                 assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
@@ -624,8 +625,8 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
                 statement.executeUpdate("INSERT INTO " + table + " (id, amount, booked_at) VALUES "
                         + "(gen_random_uuid(), " + amount + ", now())");
             }
-        } catch (final SQLException refused) {
-            this.together.add(refused);
+        } catch (final SQLException failure) {
+            this.together.add(failure);
         } catch (final InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(interrupted);

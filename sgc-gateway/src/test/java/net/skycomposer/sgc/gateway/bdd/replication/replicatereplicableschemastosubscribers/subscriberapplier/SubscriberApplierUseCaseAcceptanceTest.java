@@ -226,7 +226,7 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     }
 
     @Then("the log halts at the chunk's first position, and no database applies an entry at or after it")
-    public void theLogHalts() throws SQLException {
+    public void theLogHalts() {
         Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
                 assertThat(logs().halts()).singleElement().asString().startsWith("E-SGC-177:")
                         .contains("'bank'").contains("position " + this.chunkPosition));
