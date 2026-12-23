@@ -26,6 +26,7 @@ import net.skycomposer.sgc.gateway.logapply.application.port.DeadLetterAnnouncem
 import net.skycomposer.sgc.gateway.logapply.domain.BufferedApplyBatch;
 import net.skycomposer.sgc.gateway.logapply.domain.BufferedDeadLetter;
 import net.skycomposer.sgc.gateway.logapply.domain.BufferedRegistrationEnd;
+import net.skycomposer.sgc.gateway.logapply.domain.UnappliedEntryAgeDomainService;
 import net.skycomposer.sgc.gateway.logapply.domain.UnchangedWrite;
 import net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline;
 
@@ -41,6 +42,8 @@ import net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline;
 @ApplicationService
 public class BufferedBatchApplierUseCase {
     private static final System.Logger LOGGER = System.getLogger(BufferedBatchApplierUseCase.class.getName());
+    /** The default of {@code sgc.gateway.buffer.apply.unapplied-age-limit}. */
+    public static final Duration DEFAULT_UNAPPLIED_AGE_LIMIT = Duration.ofMinutes(5);
     /** How many batches one run applies to a schema at most, so a long log does not hold the run. */
     static final int MAX_BATCHES_PER_RUN = 100;
     /** Who ends a registration, for the audit. */
@@ -57,6 +60,7 @@ public class BufferedBatchApplierUseCase {
     private final long registrationCheckNanos;
     private final LongSupplier nanoTime;
     private final java.time.Clock clock = java.time.Clock.systemUTC();
+    private final UnappliedEntryAgeDomainService ages;
     private long lastRegistrationCheck;
     private boolean registrationsChecked;
 
@@ -142,6 +146,22 @@ public class BufferedBatchApplierUseCase {
     public BufferedBatchApplierUseCase(final Sources sources, final LongSupplier term,
             final BufferedApplyBatch.Limits limits, final Duration registrationCheckInterval,
             final LongSupplier nanoTime) {
+        this(sources, term, limits, registrationCheckInterval, nanoTime,
+                new UnappliedEntryAgeDomainService(DEFAULT_UNAPPLIED_AGE_LIMIT));
+    }
+
+    /**
+     * @param sources                   what the apply reads and writes
+     * @param term                      the leader's term
+     * @param limits                    the batch limits
+     * @param registrationCheckInterval how often at most a run asks whether the registered schemas are still usable
+     * @param nanoTime                  the clock of the interval
+     * @param ages                      warns once of a schema whose oldest unapplied transaction waits too long
+     */
+    public BufferedBatchApplierUseCase(final Sources sources, final LongSupplier term,
+            final BufferedApplyBatch.Limits limits, final Duration registrationCheckInterval,
+            final LongSupplier nanoTime, final UnappliedEntryAgeDomainService ages) {
+        this.ages = Objects.requireNonNull(ages, "ages must not be null");
         this.registrationCheckNanos = registrationCheckInterval.toNanos();
         this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime must not be null");
         this.log = sources.log();
@@ -158,6 +178,7 @@ public class BufferedBatchApplierUseCase {
     // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     public Run applyAll() {
+        watchUnappliedAges();
         final Map<String, List<String>> exclusive = this.exclusives.databases();
         final Map<String, List<SchemaLog>> behind = new TreeMap<>(referencesFirst(exclusive));
         for (final SchemaLog schemaLog : this.log.logs()) {
@@ -180,6 +201,25 @@ public class BufferedBatchApplierUseCase {
             endRegistrations(tally);
         }
         return new Run(tally.applied, tally.deadLetters, tally.conflicts, tally.fenced, tally.failed, tally.ended);
+    }
+
+    /**
+     * Measures how long each schema's oldest unapplied transaction has waited, from the log every instance shares, and
+     * warns once of a schema that waits longer than the limit, also while its reference does not answer.
+     */
+    // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    private void watchUnappliedAges() {
+        final java.time.Instant now = this.clock.instant();
+        final List<UnappliedEntryAgeDomainService.UnappliedEntryAge> measured = new ArrayList<>();
+        for (final SchemaLog schemaLog : this.log.logs()) {
+            final Duration age = this.log.oldestUnapplied(schemaLog.reference(), schemaLog.schema())
+                    .map(accepted -> Duration.between(accepted, now)).filter(waited -> !waited.isNegative())
+                    .orElse(Duration.ZERO);
+            this.metrics.unappliedAge(schemaLog.reference(), schemaLog.schema(), age);
+            measured.add(new UnappliedEntryAgeDomainService.UnappliedEntryAge(schemaLog.reference(),
+                    schemaLog.schema(), age));
+        }
+        this.ages.warnings(measured).forEach(warning -> LOGGER.log(System.Logger.Level.WARNING, warning));
     }
 
     /**

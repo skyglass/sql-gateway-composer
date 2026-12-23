@@ -141,6 +141,15 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         return logged;
     }
 
+    // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Override
+    public Optional<java.time.Instant> oldestUnapplied(final String reference, final String schema) {
+        return this.positions.committedAfter(reference, schema, appliedPosition(reference, schema), 1).stream()
+                .findFirst().filter(committed -> committed.acceptedAt() > 0)
+                .map(committed -> java.time.Instant.EPOCH.plus(committed.acceptedAt(),
+                        java.time.temporal.ChronoUnit.MICROS));
+    }
+
     @Override
     public List<String> halts() {
         return this.positions.halts().stream().map(halt -> ErrorMessage.error("E-SGC-177")

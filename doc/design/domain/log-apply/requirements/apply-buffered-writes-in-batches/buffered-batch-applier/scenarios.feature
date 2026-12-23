@@ -100,17 +100,17 @@ Feature: buffered-batch-applier
     Then the deposits 44 and 45 are in "transfers.transfer" once the gateway applied the log
     And the update is a dead letter with SQLSTATE "54000" whose reason names the changed-row limit, and the rows 50000 to 51000 are unchanged
 
-  @pending
   @id:scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1
   # Covers: req~apply-buffered-writes-in-batches~2
   # Covers: uc~log-apply.buffered-batch-applier~1
+  # Needs: at
   Scenario: Warn once when the oldest unapplied entry of a schema is older than its limit
     Given the age limit of an unapplied entry is 1 second
-    And "rewind-bank" does not answer
-    When the teller sends an asynchronous deposit through the gateway
+    And the apply of every buffered schema is held
+    When the teller sends the asynchronous deposit 46 through the gateway
     Then the age of the oldest unapplied entry of schema "transfers" passes 1 second
-    And the gateway logs one warning with an error code and a mitigation that names schema "transfers"
-    And once "rewind-bank" answers again and the deposit is applied, the age is 0
+    And the gateway logs one warning "W-SGC-178" with a mitigation that names schema "transfers"
+    And once the apply goes on and the deposit 46 is applied, the age of schema "transfers" is 0
 
   @pending
   @id:scn~log-apply.buffered-batch-applier-keeps-its-session-for-the-leaders-term~1

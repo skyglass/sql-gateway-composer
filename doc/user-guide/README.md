@@ -834,6 +834,7 @@ SELECT position, transaction_id, sqlstate, message, writes FROM sgc_apply.dead_l
 | `sgc.gateway.buffer.apply.max-transactions` | `100` | the most transactions of one database commit |
 | `sgc.gateway.buffer.apply.max-statements` | `1000` | the most statements of one database commit |
 | `sgc.gateway.buffer.apply.max-bytes` | `8MB` | the most bytes of statements and values of one database commit |
+| `sgc.gateway.buffer.apply.unapplied-age-limit` | `5m` | how long a schema's oldest unapplied transaction may wait before the leader logs `W-SGC-178` once; it logs again only after the schema caught up |
 | `sgc.gateway.buffer.apply.max-changed-rows` | `1000000` | the most rows one transaction may change at apply; a transaction that changes more is rolled back and kept as a dead letter with SQLSTATE `54000` and `E-PG-23` |
 
 The batch limits bound a batch and refuse nothing: a transaction larger than a limit is applied alone. Only
@@ -841,7 +842,9 @@ The batch limits bound a batch and refuse nothing: a transaction larger than a l
 more rows than meant, and keeps it as a dead letter while the transactions before and after it are applied. Each batch is
 measured, tagged by reference, schema, and outcome (`committed`, `partly_committed`, `rolled_back`), to tune them:
 `sgc.buffer.apply.batch.duration`, `sgc.buffer.apply.batch.commit`, `sgc.buffer.apply.batch.transactions`, and
-`sgc.buffer.apply.transactions` by outcome (`applied`, `dead_letter`, `already_applied`). Every committed batch also
+`sgc.buffer.apply.transactions` by outcome (`applied`, `dead_letter`, `already_applied`), and
+`sgc.buffer.apply.oldest-unapplied-age`, the seconds each schema's oldest unapplied transaction has waited since the
+instance group accepted it, 0 when the schema is caught up: alert on it to see a stuck apply before clients ask. Every committed batch also
 leaves a row in the apply schema's table `apply_batch`, in its own commit, so the history of the apply stays in the
 database:
 

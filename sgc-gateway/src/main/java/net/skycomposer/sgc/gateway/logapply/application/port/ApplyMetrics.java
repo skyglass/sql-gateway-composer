@@ -16,4 +16,13 @@ public interface ApplyMetrics {
      * @param duration  how long the batch took
      */
     void batch(String reference, String schema, LogApplier.BatchApplied applied, Duration duration);
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param age       how long its oldest unapplied log transaction has waited, zero for none
+     */
+    default void unappliedAge(final String reference, final String schema, final Duration age) {
+        // measured where an adapter keeps it
+    }
 }

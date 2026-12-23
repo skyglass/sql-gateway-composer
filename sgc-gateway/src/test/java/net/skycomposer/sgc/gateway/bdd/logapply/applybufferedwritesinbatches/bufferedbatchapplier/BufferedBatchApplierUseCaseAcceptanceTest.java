@@ -42,6 +42,7 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     private double unchangedBefore;
 
     private final org.springframework.core.env.Environment environment;
+    private net.skycomposer.sgc.testsupport.CapturedLog warnings;
 
     BufferedBatchApplierUseCaseAcceptanceTest(final StatementForwarderUseCaseAcceptanceTest forwarder,
             final MeterRegistry registry, final JdbcClient jdbc, final LoggedAsynchronousWrites log,
@@ -57,6 +58,9 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     @After(order = 2)
     public void closeTheSession() throws SQLException {
         this.fixture.close();
+        if (this.warnings != null) {
+            this.warnings.close();
+        }
     }
 
     @Given("the DBA inserted the row {int} into {string} directly")
@@ -237,6 +241,7 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     }
 
     // [at -> scn~log-apply.buffered-batch-applier-registers-a-dropped-schema-again-at-its-next-write~1]
+    // [at -> scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1]
     @When("the teller sends the asynchronous deposit {int} through the gateway")
     public void theTellerSendsTheDeposit(final int id) throws SQLException {
         this.fixture.deposit(List.of(id));
@@ -381,5 +386,41 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
             }
             return found;
         }
+    }
+
+    @Given("the age limit of an unapplied entry is {int} second(s)")
+    public void theAgeLimitIs(final int seconds) {
+        this.warnings = net.skycomposer.sgc.testsupport.CapturedLog.of("net.skycomposer");
+        assertThat(this.environment.getRequiredProperty("sgc.gateway.buffer.apply.unapplied-age-limit",
+                Duration.class)).isEqualTo(Duration.ofSeconds(seconds));
+    }
+
+    @Then("the age of the oldest unapplied entry of schema {string} passes {int} second(s)")
+    public void theAgePasses(final String schema, final int seconds) {
+        await().atMost(APPLIED_WITHIN).until(() -> unappliedAge(schema) > seconds);
+    }
+
+    @Then("the gateway logs one warning {string} with a mitigation that names schema {string}")
+    public void theGatewayLogsOneWarning(final String code, final String schema) {
+        await().atMost(APPLIED_WITHIN).until(() -> ageWarnings(code, schema) == 1);
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).until(() -> ageWarnings(code, schema)
+                == 1);
+    }
+
+    @Then("once the apply goes on and the deposit {int} is applied, the age of schema {string} is 0")
+    public void theAgeIsZeroOnceApplied(final int id, final String schema) throws SQLException {
+        this.fixture.resumeTheApply();
+        await().atMost(APPLIED_WITHIN).until(() -> BufferedWriteSteps.rows(TRANSFERS, id) == 1);
+        await().atMost(APPLIED_WITHIN).until(() -> unappliedAge(schema) == 0);
+    }
+
+    private double unappliedAge(final String schema) {
+        return this.registry.find("sgc.buffer.apply.oldest-unapplied-age").tag("schema", schema).gauges().stream()
+                .mapToDouble(io.micrometer.core.instrument.Gauge::value).max().orElse(-1);
+    }
+
+    private long ageWarnings(final String code, final String schema) {
+        return this.warnings.messages().stream().filter(message -> message.startsWith(code + ":")
+                && message.contains(schema) && message.contains("Check that")).count();
     }
 }
