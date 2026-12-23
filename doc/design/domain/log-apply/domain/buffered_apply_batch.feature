@@ -31,3 +31,10 @@ Feature: Buffered Apply Batch
   Scenario: A Batch Limit Below One Is Refused
     When the batch limits of 0 transactions, 1000 statements, and 8000 bytes are set
     Then the batch limits are refused with error code "E-SGC-113"
+
+  @id:scn~domain-buffered-apply-batch_refuses-a-changed-row-limit-below-one~1
+  # Covers: dom~buffered-apply-batch~1
+  # Needs: at
+  Scenario: A Changed-Row Limit Below One Is Refused
+    When the limits of 100 transactions, 1000 statements, 8000 bytes, and 0 changed rows are set
+    Then the batch limits are refused with error code "E-SGC-113"

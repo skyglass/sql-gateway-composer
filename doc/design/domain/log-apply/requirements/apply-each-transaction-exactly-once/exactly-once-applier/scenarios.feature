@@ -22,7 +22,7 @@ Feature: exactly-once-applier
   # Covers: uc~log-apply.exactly-once-applier~1
   Scenario: Take over a database after the applying instance stopped
     Given the teller wrote transfers 11 to 15 through the gateway
-    And instance "gw-1" stopped after "rewind-bank-copy" committed transfers 11 to 13 but before it recorded their batch
+    And instance "gw-1" stopped right after "rewind-bank-copy" committed transfers 11 to 13
     When instance "gw-2", the new leader, runs the apply
     Then the apply executed transfers 14 and 15 only on "rewind-bank-copy"
     And "rewind-bank-copy" holds each of transfers 11 to 15 once
@@ -40,8 +40,8 @@ Feature: exactly-once-applier
   @id:scn~log-apply.exactly-once-applier-records-a-run-after-a-crash~1
   # Covers: req~apply-each-transaction-exactly-once~1
   # Covers: uc~log-apply.exactly-once-applier~1
-  Scenario: Record a batch for work that was applied before a crash
-    Given "rewind-bank-copy" applied transfers 11 to 15, but its last recorded batch ends at transfer 10
-    When the apply runs
-    Then a batch of "rewind-bank-copy" stopped by "recovered" covers transfers 11 to 15
-    And no transfer is executed again
+  Scenario: Account for every applied transfer in the recorded batches, also after a crash
+    Given the teller wrote transfers 11 to 15 through the gateway
+    And instance "gw-1" stopped right after "rewind-bank-copy" committed transfers 11 to 13
+    When instance "gw-2", the new leader, runs the apply
+    Then the recorded batches of "rewind-bank-copy" cover each of transfers 11 to 15 once, with no gap

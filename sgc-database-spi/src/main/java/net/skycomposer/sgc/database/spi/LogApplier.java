@@ -82,8 +82,10 @@ public interface LogApplier {
      * @param members the log transactions, in position order, at least one
      * @param asOwner whether its writes run as the schema's owner role, as the writes of an exclusive replicable
      *                virtual schema do, so a structure change creates what the owner role owns (ADR-154)
+     * @param maxChangedRows the most rows one log transaction may change; one that changes more is kept as a dead
+     *                letter, as a failing one is
      */
-    record Batch(String schema, long term, List<Member> members, boolean asOwner) {
+    record Batch(String schema, long term, List<Member> members, boolean asOwner, long maxChangedRows) {
         /**
          * A batch whose writes run as the apply login.
          *
@@ -95,12 +97,27 @@ public interface LogApplier {
             this(schema, term, members, false);
         }
 
+        /**
+         * A batch without a limit of changed rows.
+         *
+         * @param schema  the buffered schema
+         * @param term    the leader's term, the fence
+         * @param members the log transactions, in position order, at least one
+         * @param asOwner whether its writes run as the schema's owner role
+         */
+        public Batch(final String schema, final long term, final List<Member> members, final boolean asOwner) {
+            this(schema, term, members, asOwner, Long.MAX_VALUE);
+        }
+
         /** Validates the batch and copies its members. */
         public Batch {
             Objects.requireNonNull(schema, "schema must not be null");
             members = List.copyOf(members);
             if (members.isEmpty()) {
                 throw new IllegalArgumentException("A batch holds at least one log transaction.");
+            }
+            if (maxChangedRows < 1) {
+                throw new IllegalArgumentException("A batch's limit of changed rows must be positive.");
             }
         }
     }

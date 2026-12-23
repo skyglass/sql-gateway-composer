@@ -89,16 +89,16 @@ Feature: buffered-batch-applier
     And schema "transfers" is registered again with the audit row "- -> BUFFERED"
 
 
-  @pending
   @id:scn~log-apply.buffered-batch-applier-refuses-a-transaction-over-the-changed-row-limit~1
   # Covers: req~apply-buffered-writes-in-batches~2
   # Covers: uc~log-apply.buffered-batch-applier~1
+  # Needs: at
   Scenario: Keep a transaction that changes more rows than the limit as a dead letter, and apply the rest of its batch
-    Given the changed-row limit of the apply is 2
-    And "transfers.transfer" holds the rows 41, 42, and 43
-    When the teller sends an asynchronous deposit 44, an update of the rows 41 to 43, and a deposit 45 through the gateway
+    Given the changed-row limit of the apply is 1000
+    And the DBA inserted the rows 50000 to 51000 into "transfers.transfer" directly
+    When the teller sends an asynchronous deposit 44, an update of the rows 50000 to 51000, and a deposit 45 through the gateway
     Then the deposits 44 and 45 are in "transfers.transfer" once the gateway applied the log
-    And the update is a dead letter whose reason names the changed-row limit, and the rows 41 to 43 are unchanged
+    And the update is a dead letter with SQLSTATE "54000" whose reason names the changed-row limit, and the rows 50000 to 51000 are unchanged
 
   @pending
   @id:scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1

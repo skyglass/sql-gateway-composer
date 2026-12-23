@@ -50,16 +50,32 @@ public record BufferedApplyBatch(List<Logged> members) {
      * @param maxTransactions the most log transactions of one batch
      * @param maxStatements   the most statements of one batch
      * @param maxBytes        the most bytes of statements and parameters of one batch
+     * @param maxChangedRows  the most rows one log transaction may change; one that changes more is a dead letter
      */
-    public record Limits(int maxTransactions, int maxStatements, long maxBytes) {
+    public record Limits(int maxTransactions, int maxStatements, long maxBytes, long maxChangedRows) {
+        /** The default of {@code sgc.gateway.buffer.apply.max-changed-rows}. */
+        public static final long DEFAULT_MAX_CHANGED_ROWS = 1_000_000;
+
+        /**
+         * The limits with the default limit of changed rows.
+         *
+         * @param maxTransactions the most log transactions of one batch
+         * @param maxStatements   the most statements of one batch
+         * @param maxBytes        the most bytes of statements and parameters of one batch
+         */
+        public Limits(final int maxTransactions, final int maxStatements, final long maxBytes) {
+            this(maxTransactions, maxStatements, maxBytes, DEFAULT_MAX_CHANGED_ROWS);
+        }
+
         /** Validates the limits. */
         public Limits {
-            if (maxTransactions < 1 || maxStatements < 1 || maxBytes < 1) {
+            if (maxTransactions < 1 || maxStatements < 1 || maxBytes < 1 || maxChangedRows < 1) {
                 throw new IllegalArgumentException(ErrorMessage.error("E-SGC-113")
-                        .message("The apply's batch limits {{transactions}} transactions, {{statements}} statements, "
-                                + "and {{bytes}} bytes must be positive.", maxTransactions, maxStatements, maxBytes)
-                        .mitigation("Set sgc.gateway.buffer.apply.max-transactions, max-statements, and max-bytes to "
-                                + "more than zero.")
+                        .message("The apply's limits {{transactions}} transactions, {{statements}} statements, "
+                                + "{{bytes}} bytes, and {{rows}} changed rows must be positive.", maxTransactions,
+                                maxStatements, maxBytes, maxChangedRows)
+                        .mitigation("Set sgc.gateway.buffer.apply.max-transactions, max-statements, max-bytes, and "
+                                + "max-changed-rows to more than zero.")
                         .toString());
             }
         }

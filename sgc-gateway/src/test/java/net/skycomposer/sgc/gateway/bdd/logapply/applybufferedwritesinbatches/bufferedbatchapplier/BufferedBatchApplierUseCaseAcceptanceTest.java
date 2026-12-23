@@ -41,8 +41,12 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     private final MeterRegistry registry;
     private double unchangedBefore;
 
+    private final org.springframework.core.env.Environment environment;
+
     BufferedBatchApplierUseCaseAcceptanceTest(final StatementForwarderUseCaseAcceptanceTest forwarder,
-            final MeterRegistry registry, final JdbcClient jdbc, final LoggedAsynchronousWrites log) {
+            final MeterRegistry registry, final JdbcClient jdbc, final LoggedAsynchronousWrites log,
+            final org.springframework.core.env.Environment environment) {
+        this.environment = environment;
         this.log = log;
         this.registry = registry;
         this.fixture = new BufferedBatchApplierUseCaseFixture(forwarder.teller(), registry);
@@ -316,5 +320,66 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     public void allDepositsAreIn(final int count, final String table) {
         throw new PendingException("missing boundary: a second gateway instance inside a scenario (Slow), for "
                 + count + " deposits in " + table);
+    }
+
+    @Given("the changed-row limit of the apply is {long}")
+    public void theChangedRowLimitIs(final long limit) {
+        assertThat(this.environment.getRequiredProperty("sgc.gateway.buffer.apply.max-changed-rows", Long.class))
+                .isEqualTo(limit);
+    }
+
+    @Given("the DBA inserted the rows {int} to {int} into {string} directly")
+    public void theDbaInsertedTheRows(final int first, final int last, final String table) throws SQLException {
+        try (java.sql.Connection dba = SharedTestDatabase.asDba();
+                java.sql.Statement insert = dba.createStatement()) {
+            insert.execute("DELETE FROM " + table + " WHERE id BETWEEN " + first + " AND " + last);
+            insert.execute("INSERT INTO " + table + " (id, amount) SELECT id, 10 FROM generate_series(" + first + ", "
+                    + last + ") AS id");
+        }
+    }
+
+    // [at -> scn~log-apply.buffered-batch-applier-refuses-a-transaction-over-the-changed-row-limit~1]
+    @When("the teller sends an asynchronous deposit {int}, an update of the rows {int} to {int}, and a deposit {int} "
+            + "through the gateway")
+    public void theTellerSendsADepositAnUpdateAndADeposit(final int before, final int first, final int last,
+            final int after) throws SQLException {
+        this.fixture.deposit(List.of(before));
+        this.fixture.sendAsynchronously("UPDATE " + TRANSFERS + " SET amount = 99 WHERE id BETWEEN " + first + " AND "
+                + last);
+        this.fixture.deposit(List.of(after));
+    }
+
+    @Then("the update is a dead letter with SQLSTATE {string} whose reason names the changed-row limit, and the rows "
+            + "{int} to {int} are unchanged")
+    public void theUpdateIsADeadLetter(final String sqlState, final int first, final int last) throws SQLException {
+        await().atMost(APPLIED_WITHIN).untilAsserted(() -> assertThat(deadLetters("%BETWEEN " + first + " AND " + last
+                + "%")).anySatisfy(letter -> assertThat(letter).startsWith(sqlState + " ").contains("E-PG-23")
+                        .contains("max-changed-rows")));
+        try (java.sql.Connection dba = SharedTestDatabase.asDba();
+                java.sql.PreparedStatement changed = dba.prepareStatement("SELECT count(*) FROM " + TRANSFERS
+                        + " WHERE id BETWEEN ? AND ? AND amount <> 10")) {
+            changed.setInt(1, first);
+            changed.setInt(2, last);
+            try (java.sql.ResultSet result = changed.executeQuery()) {
+                result.next();
+                assertThat(result.getLong(1)).isZero();
+            }
+        }
+    }
+
+    /** @return each dead letter whose first write matches the pattern, as its SQLSTATE, a space, and its message */
+    private static List<String> deadLetters(final String firstWrite) throws SQLException {
+        try (java.sql.Connection dba = SharedTestDatabase.asDba();
+                java.sql.PreparedStatement letters = dba.prepareStatement("SELECT sqlstate || ' ' || message FROM "
+                        + TestProtocolConnector.APPLY_USER + ".dead_letter WHERE writes -> 0 ->> 'sql' LIKE ?")) {
+            letters.setString(1, firstWrite);
+            final List<String> found = new ArrayList<>();
+            try (java.sql.ResultSet result = letters.executeQuery()) {
+                while (result.next()) {
+                    found.add(result.getString(1));
+                }
+            }
+            return found;
+        }
     }
 }

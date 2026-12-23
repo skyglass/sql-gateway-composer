@@ -35,6 +35,8 @@ final class PostgresqlLogApplier implements LogApplier {
     private static final String MEMBER = "sgc_apply_member";
     private static final String WRITE = "sgc_apply_write";
     private static final String CREATE_TABLE = "CREATE TABLE IF NOT EXISTS ";
+    /** PostgreSQL's SQLSTATE of a limit a statement exceeded, which a transaction over the changed-row limit gets. */
+    static final String PROGRAM_LIMIT_EXCEEDED = "54000";
     private static final String INSERT_INTO = "INSERT INTO ";
     /** How often the applier tries to create its tables while another session holds their lock. */
     static final int DDL_ATTEMPTS = 3;
@@ -217,7 +219,7 @@ final class PostgresqlLogApplier implements LogApplier {
                         applied.add(new MemberApplied(member.position(), Outcome.ALREADY_APPLIED, 0, Optional.empty(),
                                 Optional.empty()));
                     } else {
-                        final Optional<MemberApplied> done = applyMember(batch.schema(), member);
+                        final Optional<MemberApplied> done = applyMember(batch, member);
                         if (done.isEmpty()) {
                             stop = Optional.of(new Stop(StopKind.CONFLICT, member.position(), this.conflict));
                             break;
@@ -285,8 +287,8 @@ final class PostgresqlLogApplier implements LogApplier {
         }
 
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
-        private Optional<MemberApplied> applyMember(final String bufferedSchema, final Member member)
-                throws SQLException {
+        private Optional<MemberApplied> applyMember(final Batch batch, final Member member) throws SQLException {
+            final String bufferedSchema = batch.schema();
             final Optional<DeadLetter> deadLetter = member.deadLetter();
             if (deadLetter.isPresent()) {
                 final DeadLetter kept = deadLetter.get();
@@ -311,6 +313,10 @@ final class PostgresqlLogApplier implements LogApplier {
                     if (this.owner.isPresent()) {
                         statement.execute("SET LOCAL ROLE NONE");
                     }
+                    if (changedRows > batch.maxChangedRows()) {
+                        return Optional.of(overLimit(statement, bufferedSchema, member, changedRows,
+                                batch.maxChangedRows()));
+                    }
                     statement.execute("RELEASE SAVEPOINT " + MEMBER);
                     return Optional.of(new MemberApplied(member.position(), Outcome.APPLIED, changedRows,
                             Optional.empty(), Optional.empty(), rowCounts));
@@ -331,6 +337,21 @@ final class PostgresqlLogApplier implements LogApplier {
                             Optional.of(state), Optional.of(message)));
                 }
             }
+        }
+
+        /** Rolls back a log transaction that changed more rows than the limit and keeps it as a dead letter. */
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        private MemberApplied overLimit(final Statement statement, final String bufferedSchema, final Member member,
+                final long changedRows, final long limit) throws SQLException {
+            statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+            final String message = ErrorMessage.error("E-PG-23")
+                    .message("The transaction changed {{rows}} rows, more than the apply's limit of {{limit}}.",
+                            changedRows, limit)
+                    .mitigation("Change fewer rows in one transaction, or raise "
+                            + "sgc.gateway.buffer.apply.max-changed-rows, and retry the dead letter.").toString();
+            keep(bufferedSchema, member, PROGRAM_LIMIT_EXCEEDED, message);
+            return new MemberApplied(member.position(), Outcome.DEAD_LETTER, 0, Optional.of(PROGRAM_LIMIT_EXCEEDED),
+                    Optional.of(message));
         }
 
         private void keep(final String bufferedSchema, final Member member, final String state, final String message)

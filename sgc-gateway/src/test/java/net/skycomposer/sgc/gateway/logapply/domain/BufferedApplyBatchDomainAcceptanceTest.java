@@ -52,6 +52,12 @@ public class BufferedApplyBatchDomainAcceptanceTest {
         this.refusal = catchThrowable(() -> new BufferedApplyBatch.Limits(transactions, statements, bytes));
     }
 
+    // [at -> scn~domain-buffered-apply-batch_refuses-a-changed-row-limit-below-one~1]
+    @When("the limits of {int} transactions, {int} statements, {long} bytes, and {long} changed rows are set")
+    public void theLimitsAreSet(final int transactions, final int statements, final long bytes, final long rows) {
+        this.refusal = catchThrowable(() -> new BufferedApplyBatch.Limits(transactions, statements, bytes, rows));
+    }
+
     @Then("the batch limits are refused with error code {string}")
     public void theBatchLimitsAreRefused(final String code) {
         assertThat(this.refusal).isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith(code + ":");

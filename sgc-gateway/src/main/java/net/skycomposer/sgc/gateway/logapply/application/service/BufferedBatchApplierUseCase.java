@@ -363,7 +363,7 @@ public class BufferedBatchApplierUseCase {
                 this.term.getAsLong(), batch.members().stream()
                         .map(logged -> run.follows() ? following(logged, run.decided().get(logged.position()))
                                 : member(logged, now))
-                        .toList(), run.exclusive()));
+                        .toList(), run.exclusive(), this.limits.maxChangedRows()));
         this.metrics.batch(run.database(), schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
         count(run.database(), schemaLog, batch, applied, run.tally());
         if (applied.position() > position && !run.exclusive()) {
