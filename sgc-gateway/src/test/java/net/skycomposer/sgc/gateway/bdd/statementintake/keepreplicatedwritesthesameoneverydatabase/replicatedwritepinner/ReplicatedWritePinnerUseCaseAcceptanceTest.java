@@ -135,6 +135,8 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-a-preview-the-write-would-not-pass~1]
     // [at -> scn~statement-intake.exclusive-write-submitter-answers-a-write-from-its-outcome~1]
     // [at -> scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1]
     @When("{word} writes {string}")
     public void writes(final String who, final String sql) {
         this.refusedBefore = refusedCount(null);
@@ -375,6 +377,11 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         /** @return the rows the statement changed; -1 when it answered rows */
         public int updateCount() {
             return this.updateCount;
+        }
+
+        /** @return the rows the statement answered */
+        public List<Map<String, String>> rows() {
+            return this.rows;
         }
 
         /** @return the first warning of the answer; {@code null} for none */

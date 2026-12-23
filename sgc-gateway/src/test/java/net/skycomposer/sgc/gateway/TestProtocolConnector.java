@@ -118,7 +118,8 @@ public final class TestProtocolConnector {
         registry.add("sgc.gateway.buffer.max-backlog", () -> "300");
         registry.add("sgc.gateway.instance-group.instance-id", () -> "acceptance");
         registry.add("sgc.gateway.instance-group.directory", () -> ownerOnlyDirectory("instance-group").toString());
-        registry.add("sgc.gateway.object-storage.directory", () -> ownerOnlyDirectory("objects").toString());
+        final String objects = ownerOnlyDirectory("objects").toString();
+        registry.add("sgc.gateway.object-storage.directory", () -> objects);
         registry.add("sgc.gateway.references.rewind-bank.apply-password", () -> "file:" + ownerOnly(
                 "apply.password", APPLY_PASSWORD));
         registry.add("sgc.gateway.references.rewind-bank.catalog-user", () -> CATALOG_USER);

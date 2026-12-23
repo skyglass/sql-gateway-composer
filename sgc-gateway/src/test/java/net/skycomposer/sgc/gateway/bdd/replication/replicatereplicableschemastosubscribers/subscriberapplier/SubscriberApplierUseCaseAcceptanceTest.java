@@ -59,6 +59,29 @@ public class SubscriberApplierUseCaseAcceptanceTest {
         }
     }
 
+    // [at -> scn~replication.subscriber-applier-catches-up-a-database-that-was-down~1]
+    @When("teller writes two transfers through the gateway, and {string} answers again")
+    public void tellerWritesTwoTransfersAndItAnswersAgain(final String database) throws SQLException {
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE);
+        for (int amount = 1; amount <= 2; amount++) {
+            final ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written = this.pinner.run(TELLER,
+                    "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), " + amount
+                            + ", now())");
+            assertThat((Throwable) written.error()).isNull();
+        }
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE)).isEqualTo(this.before + 2);
+        this.submitter.answersAgain(database);
+    }
+
+    @Then("{string} applies both transfers once, in log order, and holds the same rows as {string}")
+    public void itCatchesUp(final String subscriber, final String reference) throws SQLException {
+        ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, subscriber, 2);
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.awaitBothApplied()).isEqualTo(this.before + 2);
+        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER,
+                "SELECT string_agg(amount::text, ',' ORDER BY xmin::text::bigint, amount) FROM bank.transfers"))
+                .isEqualTo("1,2");
+    }
+
     @Then("{string} and {string} applied them once each, in log order")
     public void bothAppliedThemInLogOrder(final String reference, final String subscriber) throws SQLException {
         ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, subscriber, TRANSFERS);

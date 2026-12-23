@@ -57,12 +57,24 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         return this.positions.outcomes(reference, schema);
     }
 
+    /**
+     * @return the idempotency key of an applied position's entry: its position, and the last outcome it carries, so an
+     *         entry with newer outcomes of a position that did not move, while a database is behind, still takes
+     *         effect
+     */
+    static String appliedKey(final String reference, final String schema, final long position,
+            final List<LogApplier.TransactionOutcome> outcomes) {
+        final String key = String.join("/", "applied", reference, schema, String.valueOf(position));
+        return outcomes.isEmpty() ? key : key + "/" + outcomes.stream()
+                .mapToLong(LogApplier.TransactionOutcome::position).max().orElseThrow();
+    }
+
     // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Override
     public void applied(final String reference, final String schema, final long position,
             final List<LogApplier.TransactionOutcome> outcomes) {
-        this.group.propose(BufferedWriteLogPositions.APPLIED_KIND, String.join("/", "applied", reference, schema,
-                String.valueOf(position)), BufferedWriteAppliedPositions.entry(reference, schema, position,
+        this.group.propose(BufferedWriteLogPositions.APPLIED_KIND, appliedKey(reference, schema, position, outcomes),
+                BufferedWriteAppliedPositions.entry(reference, schema, position,
                 this.clock.millis(), outcomes))
                 .exceptionally(failure -> {
                     LOG.log(System.Logger.Level.DEBUG, "The applied position {0} of {1} is reported with the next "

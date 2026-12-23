@@ -81,6 +81,10 @@ class WriteIntakeAsynchronousWritesTest {
                 WRITE)).isEqualTo(new GatewayAnswer.Refused("58000", "E-SGC-105: lost"));
         assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalArgumentException("E-SGC-106: big")),
                 WRITE)).isEqualTo(new GatewayAnswer.Refused("54000", "E-SGC-106: big"));
+        assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalStateException("E-SGC-115: wrapped",
+                new net.skycomposer.sgc.storage.ObjectStorageUnavailableException(
+                        net.skycomposer.sgc.storage.ObjectStorage.BucketState.UNREACHABLE, "E-OBJ-2: gone"))), WRITE))
+                .isEqualTo(new GatewayAnswer.Refused("08001", "E-SGC-115: wrapped"));
     }
 
     @Test

@@ -19,9 +19,10 @@ Feature: subscriber-applier
     Then "rewind-bank" and "rewind-bank-copy" applied them once each, in log order
     And each database's applied position moved in the same commit as its rows
 
-  @pending @id:scn~replication.subscriber-applier-catches-up-a-database-that-was-down~1
+  @id:scn~replication.subscriber-applier-catches-up-a-database-that-was-down~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1
+  # Needs: at
   Scenario: Catch up a database that was down, in log order
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
     And "rewind-bank-copy" does not answer

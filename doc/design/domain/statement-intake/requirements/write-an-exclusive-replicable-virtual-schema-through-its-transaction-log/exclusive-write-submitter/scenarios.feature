@@ -61,18 +61,21 @@ Feature: exclusive-write-submitter
     Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
     And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1
+  @Slow
+  @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Refuse a write retryably when its outcome is not known by its deadline
     Given "rewind-bank" does not answer
     When teller writes "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 30, now())"
     Then after the write's deadline and one apply attempt teller is refused with a retryable error code that names the transaction's ID
-    And the schema's transaction log holds the write, which "rewind-bank" applies once it answers again
+    And once "rewind-bank" answers again, neither database keeps the write, and SHOW GATEWAY OUTCOME of its transaction ID answers state "dead letter" with SQLSTATE "57014"
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1
+  @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Refuse a write retryably when the object storage does not answer, and keep nothing
     Given the object storage does not answer
     When teller writes "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 40, now())"

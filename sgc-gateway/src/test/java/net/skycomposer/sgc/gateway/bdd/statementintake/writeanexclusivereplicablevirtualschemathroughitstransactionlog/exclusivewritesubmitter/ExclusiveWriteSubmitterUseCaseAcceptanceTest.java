@@ -6,11 +6,15 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.List;
 
 import org.awaitility.Awaitility;
 import org.springframework.context.ApplicationContext;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
@@ -47,6 +51,15 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     private String sent;
     private SQLException refused;
     private CapturedLog log;
+    /** The SQLSTATEs of a refusal a client may retry: a connection failure, a rollback, or insufficient resources. */
+    private static final String RETRYABLE = "(08|40|53|57P).*";
+    private Path objects;
+    private boolean closedSubscriber;
+    /** The reference's session whose lock on the table keeps the apply from writing it, while it does not answer. */
+    private Connection lock;
+    private String transactionId;
+    /** When the write was refused: an apply attempt that started before it may still commit the write. */
+    private java.time.Instant refusedAt;
     /** The position the reference had applied once the table was created through the log. */
     private long createdAt = -1;
 
@@ -58,10 +71,15 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     }
 
     @After
-    public void stopCapturingTheLog() {
+    public void restore() throws java.io.IOException, SQLException {
         if (this.log != null) {
             this.log.close();
         }
+        if (this.objects != null) {
+            Files.setPosixFilePermissions(this.objects, PosixFilePermissions.fromString("rwx------"));
+        }
+        answersAgain(SUBSCRIBER);
+        answersAgain(REFERENCE);
     }
 
     @Given("Dana created table {string} with the columns {string} through the gateway")
@@ -193,7 +211,7 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     }
 
     /** @return the position both databases applied, once the subscriber applied what the reference did */
-    private static long awaitBothApplied() throws SQLException {
+    public static long awaitBothApplied() throws SQLException {
         final long position = appliedPosition(REFERENCE);
         Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
                 assertThat(appliedPosition(SUBSCRIBER)).isEqualTo(position));
@@ -237,6 +255,117 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
         } finally {
             if (!session.getAutoCommit()) {
                 session.rollback();
+            }
+        }
+    }
+
+    @Given("{string} does not answer")
+    public void theDatabaseDoesNotAnswer(final String database) throws SQLException {
+        if (SUBSCRIBER.equals(database)) {
+            this.closedSubscriber = true;
+            asSuperuser("ALTER DATABASE " + TestProtocolConnector.SUBSCRIBER_DATABASE + " WITH ALLOW_CONNECTIONS false",
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"
+                            + TestProtocolConnector.SUBSCRIBER_DATABASE + "' AND pid <> pg_backend_pid()");
+        } else {
+            assertThat(database).isEqualTo(REFERENCE);
+            this.lock = ReplicatedWritePinnerUseCaseAcceptanceTest.ownerSession(REFERENCE);
+            this.lock.setAutoCommit(false);
+            try (Statement statement = this.lock.createStatement()) {
+                statement.execute("LOCK TABLE bank.transfers IN ACCESS EXCLUSIVE MODE");
+            }
+        }
+    }
+
+    /** Lets a database that did not answer answer again. */
+    public void answersAgain(final String database) throws SQLException {
+        if (SUBSCRIBER.equals(database) && this.closedSubscriber) {
+            asSuperuser("ALTER DATABASE " + TestProtocolConnector.SUBSCRIBER_DATABASE + " WITH ALLOW_CONNECTIONS true");
+            this.closedSubscriber = false;
+        }
+        if (REFERENCE.equals(database) && this.lock != null) {
+            this.lock.rollback();
+            this.lock.close();
+            this.lock = null;
+        }
+    }
+
+    @Given("the object storage does not answer")
+    public void theObjectStorageDoesNotAnswer() throws java.io.IOException {
+        this.objects = Path.of(this.application.getEnvironment().getRequiredProperty(
+                "sgc.gateway.object-storage.directory"));
+        Files.setPosixFilePermissions(this.objects, PosixFilePermissions.fromString("---------"));
+    }
+
+    @Then("teller is refused with a retryable error code and a mitigation that names the object storage")
+    public void tellerIsRefusedForTheObjectStorage() {
+        final SQLException refusal = this.pinner.answer().error();
+        assertThat((Throwable) refusal).isNotNull();
+        assertThat(refusal.getSQLState()).matches(RETRYABLE);
+        assertThat(refusal.getMessage()).containsIgnoringCase("object storage");
+    }
+
+    @Then("neither database and no log holds the write")
+    public void nothingHoldsTheWrite() throws java.io.IOException, SQLException {
+        Files.setPosixFilePermissions(this.objects, PosixFilePermissions.fromString("rwx------"));
+        for (final String database : List.of(REFERENCE, SUBSCRIBER)) {
+            assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                    "SELECT count(*) FROM bank.transfers WHERE amount = 40")).as(database).isEqualTo("0");
+        }
+        try (java.util.stream.Stream<Path> stored = Files.walk(this.objects)) {
+            assertThat(stored.filter(Files::isRegularFile).filter(file -> contains(file, "VALUES (gen_random_uuid(), 40,")))
+                    .isEmpty();
+        }
+    }
+
+    @Then("after the write's deadline and one apply attempt teller is refused with a retryable error code that names the transaction's ID")
+    public void tellerIsRefusedNamingTheTransaction() {
+        final SQLException refusal = this.pinner.answer().error();
+        assertThat((Throwable) refusal).isNotNull();
+        assertThat(refusal.getSQLState()).isEqualTo("40003");
+        final java.util.regex.Matcher named = java.util.regex.Pattern.compile("transaction '?([0-9a-f-]{36})")
+                .matcher(refusal.getMessage());
+        assertThat(named.find()).as(refusal.getMessage()).isTrue();
+        this.transactionId = named.group(1);
+        this.refusedAt = java.time.Instant.now();
+    }
+
+    @Then("once {string} answers again, neither database keeps the write, and SHOW GATEWAY OUTCOME of its transaction ID answers state {string} with SQLSTATE {string}")
+    public void theOutcomeSaysDiscarded(final String database, final String state, final String sqlState)
+            throws SQLException {
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(REFERENCE, "RESET ROLE",
+                        "SELECT count(*) FROM pg_stat_activity WHERE usename = current_user AND wait_event_type = 'Lock'"
+                                + " AND query_start < to_timestamp(" + this.refusedAt.toEpochMilli() + " / 1000.0)"))
+                        .as("apply attempts that started before the refusal").isEqualTo("0"));
+        answersAgain(database);
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
+            final Answer outcome = this.pinner.run("teller", "SHOW GATEWAY OUTCOME '" + this.transactionId + "'");
+            assertThat((Throwable) outcome.error()).isNull();
+            assertThat(outcome.rows()).singleElement().satisfies(row -> {
+                assertThat(row).containsEntry("state", state).containsEntry("sqlstate", sqlState);
+            });
+        });
+        awaitBothApplied();
+        for (final String each : List.of(REFERENCE, SUBSCRIBER)) {
+            assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(each,
+                    "SELECT count(*) FROM bank.transfers WHERE amount = 30")).as(each).isEqualTo("0");
+        }
+    }
+
+    private static boolean contains(final Path file, final String text) {
+        try {
+            return new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1).contains(text);
+        } catch (final java.io.IOException exception) {
+            throw new java.io.UncheckedIOException(exception);
+        }
+    }
+
+    private static void asSuperuser(final String... statements) throws SQLException {
+        final PostgreSQLContainer container = SharedTestDatabase.container();
+        try (Connection superuser = java.sql.DriverManager.getConnection(container.getJdbcUrl(),
+                container.getUsername(), container.getPassword()); Statement statement = superuser.createStatement()) {
+            for (final String sql : statements) {
+                statement.execute(sql);
             }
         }
     }

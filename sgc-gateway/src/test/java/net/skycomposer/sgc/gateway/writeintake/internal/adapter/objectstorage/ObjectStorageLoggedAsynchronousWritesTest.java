@@ -82,6 +82,20 @@ class ObjectStorageLoggedAsynchronousWritesTest {
         assertThat(ObjectStorageLoggedAsynchronousWrites.filled(plain, 1L)).isSameAs(plain.parameters());
     }
 
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void keysAnAppliedPositionWithItsLastOutcomeSoNewerOutcomesOfAStuckPositionTakeEffect() {
+        final LogApplier.TransactionOutcome third = new LogApplier.TransactionOutcome(3, "tx-3", Optional.empty(),
+                List.of(1L), Optional.empty());
+        final LogApplier.TransactionOutcome fourth = new LogApplier.TransactionOutcome(4, "tx-4", Optional.empty(),
+                List.of(), Optional.of("23505"));
+
+        assertThat(ObjectStorageLoggedAsynchronousWrites.appliedKey("rewind-bank", "bank", 2, List.of()))
+                .isEqualTo("applied/rewind-bank/bank/2");
+        assertThat(ObjectStorageLoggedAsynchronousWrites.appliedKey("rewind-bank", "bank", 2, List.of(fourth, third)))
+                .isEqualTo("applied/rewind-bank/bank/2/4");
+    }
+
     private static AsynchronousTransaction deposit(final String schema, final String id) {
         return new AsynchronousTransaction("rewind-bank", schema, List.of(new AsynchronousTransaction.Write(
                 "INSERT INTO transfer (id, note) VALUES ($1, $2)", Arrays.asList(id, null))), Optional.empty(),

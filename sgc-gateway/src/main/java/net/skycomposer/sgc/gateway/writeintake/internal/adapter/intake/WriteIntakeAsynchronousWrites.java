@@ -35,6 +35,8 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
 @Component
 class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
     private static final String SYSTEM_ERROR = "58000";
+    /** PostgreSQL's {@code sqlclient_unable_to_establish_sqlconnection}: the object storage does not answer. */
+    private static final String UNREACHABLE = "08001";
     private static final String LIMIT_EXCEEDED = "54000";
 
     /** The time a session waited for its own asynchronous writes, by its outcome {@code applied} or {@code late}. */
@@ -119,8 +121,7 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
             accepted = this.acceptor.accept(transaction).join();
         } catch (final CompletionException | CancellationException failed) {
             final Throwable cause = failed.getCause() == null ? failed : failed.getCause();
-            return Appended.refused(new GatewayAnswer.Refused(cause instanceof IllegalArgumentException ? LIMIT_EXCEEDED
-                    : SYSTEM_ERROR, String.valueOf(cause.getMessage())));
+            return Appended.refused(new GatewayAnswer.Refused(failureState(cause), String.valueOf(cause.getMessage())));
         }
         final Optional<IntakeRefusal> refusal = accepted.refusal();
         if (refusal.isPresent() && refusal.get().check().startsWith("producer-")) {
@@ -151,6 +152,24 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                 .mitigation("Write synchronously (/* sgc: sync */) when the client needs the row count or reads the "
                         + "rows at once.")
                 .toString();
+    }
+
+    /**
+     * @param cause why the write log did not take a transaction
+     * @return its SQLSTATE: a limit, a retryable connection failure while the object storage does not answer, or a
+     *         system error
+     */
+    // [impl -> dsn~buffered-asynchronous-writes~1]
+    static String failureState(final Throwable cause) {
+        if (cause instanceof IllegalArgumentException) {
+            return LIMIT_EXCEEDED;
+        }
+        for (Throwable each = cause; each != null; each = each.getCause()) {
+            if (each instanceof net.skycomposer.sgc.storage.ObjectStorageUnavailableException) {
+                return UNREACHABLE;
+            }
+        }
+        return SYSTEM_ERROR;
     }
 
     private static String searchPath(final List<String> schemas) {
