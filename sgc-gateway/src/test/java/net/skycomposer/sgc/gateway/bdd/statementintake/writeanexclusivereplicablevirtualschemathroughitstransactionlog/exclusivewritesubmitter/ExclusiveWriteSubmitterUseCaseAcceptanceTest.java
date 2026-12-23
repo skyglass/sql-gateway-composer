@@ -58,6 +58,10 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     /** The reference's session whose lock on the table keeps the apply from writing it, while it does not answer. */
     private Connection lock;
     private String transactionId;
+    /** The amount of the transaction the dropped declaration's log holds, which no database applies. */
+    private static final String OLD_LOG_AMOUNT = "4711";
+    private String identityBefore;
+    private Path oldObject;
     /** When the write was refused: an apply attempt that started before it may still commit the write. */
     private java.time.Instant refusedAt;
     /** The position the reference had applied once the table was created through the log. */
@@ -332,11 +336,7 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     @Then("once {string} answers again, neither database keeps the write, and SHOW GATEWAY OUTCOME of its transaction ID answers state {string} with SQLSTATE {string}")
     public void theOutcomeSaysDiscarded(final String database, final String state, final String sqlState)
             throws SQLException {
-        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
-                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(REFERENCE, "RESET ROLE",
-                        "SELECT count(*) FROM pg_stat_activity WHERE usename = current_user AND wait_event_type = 'Lock'"
-                                + " AND query_start < to_timestamp(" + this.refusedAt.toEpochMilli() + " / 1000.0)"))
-                        .as("apply attempts that started before the refusal").isEqualTo("0"));
+        awaitApplyAttemptsBefore(this.refusedAt);
         answersAgain(database);
         Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
             final Answer outcome = this.pinner.run("teller", "SHOW GATEWAY OUTCOME '" + this.transactionId + "'");
@@ -400,5 +400,103 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
         final String[] parts = table.split("\\.");
         return ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "SELECT tableowner FROM pg_catalog.pg_tables"
                 + " WHERE schemaname = '" + parts[0] + "' AND tablename = '" + parts[1] + "'");
+    }
+
+    /**
+     * Waits until no apply attempt that started before a moment still waits for a lock on the reference: such an
+     * attempt may still commit what it read then, once the lock is released.
+     */
+    private static void awaitApplyAttemptsBefore(final java.time.Instant moment) {
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(200)).untilAsserted(() ->
+                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(REFERENCE, "RESET ROLE",
+                        "SELECT count(*) FROM pg_stat_activity WHERE usename = current_user AND wait_event_type = 'Lock'"
+                                + " AND query_start < to_timestamp(" + moment.toEpochMilli() + " / 1000.0)"))
+                        .as("apply attempts that started before the refusal").isEqualTo("0"));
+    }
+
+    @Given("teller wrote a transfer into {string}")
+    public void tellerWroteATransfer(final String table) {
+        final Answer written = this.pinner.run("teller", "INSERT INTO " + table
+                + " (id, amount, booked_at) VALUES (gen_random_uuid(), 10, now())");
+        assertThat((Throwable) written.error()).isNull();
+        sameRows(REFERENCE, SUBSCRIBER, 1);
+    }
+
+    // [at -> scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1]
+    @When("Dana drops the exclusive replicable virtual schema {string} and declares it again")
+    public void danaDropsAndDeclaresAgain(final String schema) throws SQLException, java.io.IOException {
+        assertThat(schema).isEqualTo(SCHEMA);
+        this.identityBefore = logIdentity();
+        theDatabaseDoesNotAnswer(REFERENCE);
+        final String unapplied = "/* sgc: async */ INSERT INTO bank.transfers (id, amount, booked_at) VALUES "
+                + "(gen_random_uuid(), " + OLD_LOG_AMOUNT + ", now())";
+        final Answer logged = this.pinner.run("teller", unapplied);
+        assertThat((Throwable) logged.error()).isNull();
+        final java.util.regex.Matcher named = java.util.regex.Pattern.compile("transaction (\\S+) is in the write log")
+                .matcher(logged.warning().getMessage());
+        assertThat(named.find()).isTrue();
+        this.transactionId = named.group(1).replace("'", "");
+        this.oldObject = objectHolding(OLD_LOG_AMOUNT);
+        final Answer dropped = this.pinner.run(SharedTestDatabase.DBA, "DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA "
+                + SCHEMA);
+        assertThat((Throwable) dropped.error()).isNull();
+        awaitApplyAttemptsBefore(java.time.Instant.now());
+        answersAgain(REFERENCE);
+        for (final String database : List.of(REFERENCE, SUBSCRIBER)) {
+            ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "DROP TABLE bank.transfers");
+        }
+        final Answer declared = this.pinner.run(SharedTestDatabase.DBA, "CREATE EXCLUSIVE REPLICABLE VIRTUAL SCHEMA "
+                + SCHEMA + " USING POSTGRESQL AT \"" + REFERENCE + "\", \"" + SUBSCRIBER + "\"");
+        assertThat((Throwable) declared.error()).isNull();
+    }
+
+    @Then("the old log's objects stay for the retention {string}")
+    public void theOldLogsObjectsStay(final String property) {
+        assertThat(this.application.getEnvironment().getProperty(property, Duration.class, Duration.ofDays(7)))
+                .isPositive();
+        assertThat(this.oldObject).exists();
+        assertThat(contains(this.oldObject, OLD_LOG_AMOUNT)).isTrue();
+    }
+
+    @Then("the new declaration's log has another identity, and no database applies an entry of the old log")
+    public void theNewLogHasAnotherIdentity() throws SQLException {
+        final String identityAfter = logIdentity();
+        assertThat(identityAfter).isNotBlank().isNotEqualTo(this.identityBefore);
+        final net.skycomposer.sgc.gateway.LoggedAsynchronousWrites logs = this.application
+                .getBean(net.skycomposer.sgc.gateway.LoggedAsynchronousWrites.class);
+        assertThat(logs.after(REFERENCE, SCHEMA, 0, 1_000)).extracting("transactionId")
+                .doesNotContain(this.transactionId);
+        Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(4))
+                .pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
+                    for (final String database : List.of(REFERENCE, SUBSCRIBER)) {
+                        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "RESET ROLE",
+                                "SELECT count(*) FROM " + TestProtocolConnector.APPLY_USER + ".dead_letter"
+                                        + " WHERE transaction_id = '" + this.transactionId + "'"))
+                                .as("dead letters of the old log's transaction on %s", database).isEqualTo("0");
+                        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "RESET ROLE",
+                                "SELECT coalesce(string_agg(b::text, ' '), '') FROM "
+                                        + TestProtocolConnector.APPLY_USER + ".apply_batch b"))
+                                .as("apply runs on %s", database).doesNotContain(this.transactionId);
+                    }
+                });
+    }
+
+    private static String logIdentity() throws SQLException {
+        final PostgreSQLContainer container = SharedTestDatabase.container();
+        try (Connection superuser = java.sql.DriverManager.getConnection(container.getJdbcUrl(),
+                container.getUsername(), container.getPassword()); Statement statement = superuser.createStatement();
+                java.sql.ResultSet row = statement.executeQuery("SELECT log_identity FROM sgc.sgc_gateway_schema"
+                        + " WHERE schema_name = '" + SCHEMA + "'")) {
+            assertThat(row.next()).as("the declaration of %s", SCHEMA).isTrue();
+            return row.getString(1);
+        }
+    }
+
+    private Path objectHolding(final String text) throws java.io.IOException {
+        final Path directory = Path.of(this.application.getEnvironment()
+                .getRequiredProperty("sgc.gateway.object-storage.directory"));
+        try (java.util.stream.Stream<Path> files = Files.walk(directory)) {
+            return files.filter(Files::isRegularFile).filter(file -> contains(file, text)).findFirst().orElseThrow();
+        }
     }
 }

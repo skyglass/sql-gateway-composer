@@ -47,6 +47,11 @@ class BufferedWriteLogConfiguration {
     }
 
     @Bean
+    BufferedWriteLogEnds bufferedWriteLogEnds(final BufferedWriteLogPositions positions) {
+        return new BufferedWriteLogEnds(positions);
+    }
+
+    @Bean
     BufferBacklogs bufferBacklogs(final BufferedWriteLogPositions positions, final MeterRegistry registry) {
         return new PositionsBufferBacklogs(positions, registry);
     }

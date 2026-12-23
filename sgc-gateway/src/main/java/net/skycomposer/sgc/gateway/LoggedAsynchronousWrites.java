@@ -66,6 +66,21 @@ public interface LoggedAsynchronousWrites {
      */
     List<LogApplier.TransactionOutcome> outcomes(String reference, String schema);
 
+    /**
+     * Ends the log of a dropped declaration of an exclusive replicable virtual schema on every instance (ADR-154): its
+     * transactions no database applied yet are never applied, its objects stay for the retention, and every later
+     * transaction of its log identity is refused. Ending it again changes nothing more.
+     *
+     * @param reference   the schema's reference
+     * @param schema      the schema
+     * @param logIdentity the log identity of the dropped declaration
+     * @return completes once the instance group committed the end; without a write log there is nothing to end
+     */
+    default java.util.concurrent.CompletableFuture<Void> end(final String reference, final String schema,
+            final String logIdentity) {
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+    }
+
     /** How many transactions' outcomes the instance group keeps. */
     int KEPT_OUTCOMES = 100_000;
 

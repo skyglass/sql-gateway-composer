@@ -479,7 +479,7 @@ public class StatementForwarderUseCase {
                 reference, schema, List.of(new AsynchronousWrites.Write(write.sql(), write.parameters(),
                         write.decided())), current.keyOf(marker), searchPath, role.login(),
                 marker.flatMap(WriteModeMarker::producer).map(StatementForwarderUseCase::producer),
-                Optional.of(deadline), true));
+                Optional.of(deadline), true, logIdentity(schema)));
         return Decided.answers(answered(appended, reference, schema, deadline,
                 structure ? structureTag(write.sql()) : null, write.sql()), current);
     }
@@ -570,7 +570,7 @@ public class StatementForwarderUseCase {
                             List.of(new AsynchronousWrites.Write(write.sql(), write.parameters(), write.decided())),
                             current.keyOf(marker), searchPath, role.login(),
                             marker.flatMap(WriteModeMarker::producer).map(StatementForwarderUseCase::producer),
-                            marker.flatMap(WriteModeMarker::deadline)));
+                            marker.flatMap(WriteModeMarker::deadline), false, logIdentity(schema)));
             return Decided.appended(appended, appended.answer(), current,
                     new OwnAsynchronousWrites.Awaited.Log(reference, schema));
         }
@@ -609,7 +609,8 @@ public class StatementForwarderUseCase {
                         .map(write -> new AsynchronousWrites.Write(write.sql(), write.parameters(), write.decided()))
                         .toList(),
                 held.idempotencyKey(), held.searchPath(), role.login(),
-                held.producer().map(StatementForwarderUseCase::producer), deadline, synchronous));
+                held.producer().map(StatementForwarderUseCase::producer), deadline, synchronous,
+                logIdentity(held.schema())));
         if (synchronous) {
             final GatewayAnswer answer = answered(appended, held.reference(), held.schema(), deadline.orElseThrow(),
                     "COMMIT", "");
@@ -654,5 +655,16 @@ public class StatementForwarderUseCase {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * @param schema a schema the client writes
+     * @return the log identity of its declaration as an exclusive replicable virtual schema, which its log refuses once
+     *         a DROP ended it; empty for every other schema
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private Optional<String> logIdentity(final String schema) {
+        return Optional.ofNullable(this.configurations.find(Set.of(schema)).get(schema))
+                .flatMap(SchemaConfiguration::logIdentity);
     }
 }

@@ -83,6 +83,15 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
                 });
     }
 
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public java.util.concurrent.CompletableFuture<Void> end(final String reference, final String schema,
+            final String logIdentity) {
+        return this.group.propose(BufferedWriteLogPositions.ENDED_KIND, "ended/" + logIdentity,
+                BufferedWriteLogEnds.entry(reference, schema, logIdentity, this.clock.millis()))
+                .thenApply(index -> null);
+    }
+
     @Override
     public List<SchemaLog> logs() {
         return this.positions.logs();

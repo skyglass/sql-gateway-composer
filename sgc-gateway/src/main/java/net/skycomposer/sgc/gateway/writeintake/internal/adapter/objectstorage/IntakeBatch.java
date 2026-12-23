@@ -20,8 +20,8 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
 /**
  * One batch of asynchronous transactions of any schemas, as GH-54's format writes it (ADR-149): the whole transactions
  * go into one immutable object under {@code intake/}, and the instance group commits only the batch's metadata, the
- * object's key with each transaction's ID, schema, idempotency key, and role, from which every peer gives the transactions
- * their positions and recognizes a resend.
+ * object's key with each transaction's ID, schema, idempotency key, role, and log identity, from which every peer gives
+ * the transactions their positions, recognizes a resend, and refuses a transaction of an ended log.
  *
  * @param objectKey    the key of the batch's object
  * @param transactions the transactions with their IDs, in the order they were taken
@@ -31,7 +31,7 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
 record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt) {
     private static final int CONTENT_FORMAT = 4;
     private static final int DIGEST_BYTES = 64;
-    private static final int METADATA_FORMAT = 5;
+    private static final int METADATA_FORMAT = 6;
 
     IntakeBatch {
         Objects.requireNonNull(objectKey, "objectKey must not be null");
@@ -60,7 +60,8 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                     + utf8(this.transaction.schema()) + 2
                     + this.transaction.idempotencyKey().map(key -> 4 + utf8(key) + 4 + DIGEST_BYTES).orElse(0) + 1 + 4
                     + utf8(this.transaction.role()) + 1
-                    + this.transaction.producer().map(producer -> 4 + utf8(producer.producer()) + 16).orElse(0);
+                    + this.transaction.producer().map(producer -> 4 + utf8(producer.producer()) + 16).orElse(0) + 1
+                    + this.transaction.logIdentity().map(identity -> 4 + utf8(identity)).orElse(0);
         }
     }
 
@@ -96,7 +97,14 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
      *                       producers were kept
      */
     record Entry(String transactionId, String reference, String schema, Optional<String> idempotencyKey,
-            Optional<String> digest, Optional<String> role, Optional<ProducerMark> producer) {
+            Optional<String> digest, Optional<String> role, Optional<ProducerMark> producer,
+            Optional<String> logIdentity) {
+        Entry(final String transactionId, final String reference, final String schema,
+                final Optional<String> idempotencyKey, final Optional<String> digest, final Optional<String> role,
+                final Optional<ProducerMark> producer) {
+            this(transactionId, reference, schema, idempotencyKey, digest, role, producer, Optional.empty());
+        }
+
         Entry(final String transactionId, final String reference, final String schema,
                 final Optional<String> idempotencyKey, final Optional<String> digest, final Optional<String> role) {
             this(transactionId, reference, schema, idempotencyKey, digest, role, Optional.empty());
@@ -173,6 +181,7 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                     out.writeLong(logged.transaction().producer().get().epoch());
                     out.writeLong(logged.transaction().producer().get().sequence());
                 }
+                writeOptional(out, logged.transaction().logIdentity().orElse(null));
             }
         });
     }
@@ -261,7 +270,9 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 final Optional<String> key = Optional.ofNullable(readOptional(in));
                 final Optional<String> digest = format == 1 ? Optional.empty() : Optional.ofNullable(readOptional(in));
                 final Optional<String> role = format < 3 ? Optional.empty() : Optional.ofNullable(readOptional(in));
-                entries.add(new Entry(transactionId, reference, schema, key, digest, role, readMark(in, format)));
+                final Optional<ProducerMark> mark = readMark(in, format);
+                final Optional<String> identity = format < 6 ? Optional.empty() : Optional.ofNullable(readOptional(in));
+                entries.add(new Entry(transactionId, reference, schema, key, digest, role, mark, identity));
             }
             return new Metadata(objectKey, entries, proposedAt);
         });

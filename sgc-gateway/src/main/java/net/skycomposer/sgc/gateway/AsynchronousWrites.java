@@ -135,10 +135,32 @@ public interface AsynchronousWrites {
      * @param deadline       how long after its acceptance it may still be applied; empty for no deadline
      * @param answered       whether its client waits for its outcome, which then answers a failure, so the apply keeps
      *                       no dead letter of it
+     * @param logIdentity    the log identity of its exclusive replicable virtual schema's declaration; empty for a
+     *                       buffered schema
      */
     record AsynchronousTransaction(String reference, String schema, List<Write> writes, Optional<String> idempotencyKey,
             SessionSearchPath searchPath, String role, Optional<Producer> producer, Optional<Duration> deadline,
-            boolean answered) {
+            boolean answered, Optional<String> logIdentity) {
+        /**
+         * A transaction of a schema without a log identity.
+         *
+         * @param reference      the reference its schema belongs to
+         * @param schema         the buffered schema it writes
+         * @param writes         its writes, in order
+         * @param idempotencyKey the client's idempotency key; empty for none
+         * @param searchPath     the session's search path at intake
+         * @param role           the role the session runs as
+         * @param producer       the producer that names it in its sequence; empty for none
+         * @param deadline       how long after its acceptance it may still be applied; empty for no deadline
+         * @param answered       whether its client waits for its outcome
+         */
+        public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+                final Optional<String> idempotencyKey, final SessionSearchPath searchPath, final String role,
+                final Optional<Producer> producer, final Optional<Duration> deadline, final boolean answered) {
+            this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, answered,
+                    Optional.empty());
+        }
+
         /**
          * A transaction whose client does not wait for its outcome.
          *
@@ -181,6 +203,7 @@ public interface AsynchronousWrites {
             Objects.requireNonNull(schema, "schema must not be null");
             Objects.requireNonNull(idempotencyKey, "idempotencyKey must not be null");
             Objects.requireNonNull(searchPath, "searchPath must not be null");
+            Objects.requireNonNull(logIdentity, "logIdentity must not be null");
             writes = List.copyOf(writes);
             if (writes.isEmpty()) {
                 throw new IllegalArgumentException("An asynchronous transaction has at least one write.");

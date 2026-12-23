@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
 
+import net.skycomposer.sgc.errors.ErrorMessage;
+
 import net.skycomposer.sgc.database.spi.LogApplier;
 import net.skycomposer.sgc.gateway.BufferedWriteCommits;
 import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites;
@@ -47,9 +49,13 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final int REMEMBERED_KEYS = 100_000;
     /** The kind of the entry that records a schema's applied position. */
     static final String APPLIED_KIND = "buffered-write-applied";
+    /** The kind of the entry that ends the log of a dropped declaration of an exclusive replicable virtual schema. */
+    static final String ENDED_KIND = "buffered-write-log-ended";
+    /** The check of the refusal of a transaction whose declaration's log ended. */
+    static final String ENDED_CHECK = "log-ended";
     /** The kind of the entry that records a batch object the retention removed. */
     static final String REMOVED_KIND = "buffered-write-removed";
-    private static final int SNAPSHOT_FORMAT = 8;
+    private static final int SNAPSHOT_FORMAT = 9;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
 
@@ -62,6 +68,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private final Map<LogId, Long> appliedPositions = new HashMap<>();
     private final Map<String, Integer> unapplied = new HashMap<>();
     private final LinkedHashMap<String, Long> released = new LinkedHashMap<>();
+    /** The log identities of the declarations whose log a DROP ended, which refuse every later transaction. */
+    private final LinkedHashSet<String> ended = new LinkedHashSet<>();
     private final Map<LogId, NavigableMap<Long, List<CompletableFuture<Void>>>> appliedWaits = new HashMap<>();
     private final Map<OutcomeId, List<CompletableFuture<RecordedOutcome>>> outcomeWaits = new HashMap<>();
     private long clock;
@@ -176,6 +184,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private BufferAcceptance accept(final String objectKey, final int ordinal, final IntakeBatch.Entry entry,
             final long proposedAt) {
         final LogId log = new LogId(entry.reference(), entry.schema());
+        if (entry.logIdentity().filter(this.ended::contains).isPresent()) {
+            return BufferAcceptance.refused(entry.transactionId(), this.lastPositions.getOrDefault(log, 0L),
+                    endedLog(log.schema()));
+        }
         final Optional<KeyId> key = entry.idempotencyKey().map(value -> new KeyId(log, value));
         if (key.isPresent()) {
             final RememberedKey first = this.keys.get(key.get());
@@ -205,6 +217,54 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         remember(new KnownTransaction(log.reference(), log.schema(), position, entry.transactionId(),
                 entry.idempotencyKey(), entry.role()));
         return new BufferAcceptance(entry.transactionId(), false, position);
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private static IntakeRefusal endedLog(final String schema) {
+        return new IntakeRefusal(ENDED_CHECK, schema, "55000", ErrorMessage.error("E-SGC-175")
+                .message("The transaction was not logged: the declaration of the exclusive replicable virtual schema "
+                        + "{{schema}} it was sent for was dropped, and its log ended.", schema)
+                .mitigation("Send the transaction again: it then goes into the log of the schema's current "
+                        + "declaration, if it is declared again.")
+                .toString());
+    }
+
+    /**
+     * Ends the log of a dropped declaration of an exclusive replicable virtual schema (ADR-154): its transactions that
+     * no database applied yet are never applied, its batch objects stay for the retention from now on, its idempotency
+     * keys are forgotten, and every later transaction of its log identity is refused. A new declaration's log goes on
+     * from the ended log's last position, so each database's applied position stays valid. Ending a log twice changes
+     * nothing more.
+     *
+     * @param reference   the schema's reference
+     * @param schema      the schema
+     * @param logIdentity the log identity of the dropped declaration
+     * @param time        the proposing instance's time, in epoch milliseconds, which dates the released objects
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized void ended(final String reference, final String schema, final String logIdentity, final long time) {
+        if (!this.ended.add(logIdentity)) {
+            return;
+        }
+        if (this.ended.size() > REMEMBERED_KEYS) {
+            this.ended.remove(this.ended.iterator().next());
+        }
+        final LogId log = new LogId(reference, schema);
+        this.clock = Math.max(this.clock, time);
+        final long last = this.lastPositions.getOrDefault(log, 0L);
+        final NavigableMap<Long, Committed> pending = this.logs.remove(log);
+        if (pending != null) {
+            for (final Committed transaction : pending.values()) {
+                if (this.unapplied.merge(transaction.objectKey(), -1, Integer::sum) <= 0) {
+                    this.unapplied.remove(transaction.objectKey());
+                    this.released.putIfAbsent(transaction.objectKey(), this.clock);
+                }
+            }
+        }
+        this.keys.keySet().removeIf(key -> key.log().equals(log));
+        this.appliedPositions.merge(log, last, Math::max);
+        this.producers.applied(reference, schema, last);
+        wake(log);
     }
 
     private void remember(final KnownTransaction transaction) {
@@ -534,6 +594,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             }
             writeProducers(out);
             writeAcceptanceTimes(out);
+            out.writeInt(this.ended.size());
+            for (final String identity : this.ended) {
+                IntakeBatch.writeText(out, identity);
+            }
         });
     }
 
@@ -594,6 +658,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.appliedPositions.clear();
         this.unapplied.clear();
         this.released.clear();
+        this.ended.clear();
         this.producers.clear();
         this.clock = 0;
         this.lastAccepted = 0;
@@ -633,6 +698,12 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         if (format >= 8) {
             readAcceptanceTimes(in);
+        }
+        if (format >= 9) {
+            final int count = in.readInt();
+            for (int number = 0; number < count; ++number) {
+                this.ended.add(IntakeBatch.readText(in));
+            }
         }
     }
 

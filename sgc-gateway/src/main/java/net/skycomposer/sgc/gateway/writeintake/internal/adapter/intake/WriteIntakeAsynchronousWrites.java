@@ -115,7 +115,7 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                 write.idempotencyKey(), searchPath(write.searchPath().schemas()), write.role(),
                 write.producer().map(producer -> new ProducerMark(producer.name(), producer.epoch(),
                         producer.sequence())),
-                write.deadline().map(this.clock.instant()::plus), write.answered());
+                write.deadline().map(this.clock.instant()::plus), write.answered(), write.logIdentity());
         final BufferAcceptance accepted;
         try {
             accepted = this.acceptor.accept(transaction).join();
@@ -129,6 +129,9 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                     + "epoch, or beyond the in-flight limit").tag("reference", write.reference())
                     .tag("schema", write.schema()).tag("reason", refusal.get().check()).register(this.registry)
                     .increment();
+            return Appended.refused(new GatewayAnswer.Refused(refusal.get().sqlState(), refusal.get().message()));
+        }
+        if (refusal.isPresent() && "log-ended".equals(refusal.get().check())) {
             return Appended.refused(new GatewayAnswer.Refused(refusal.get().sqlState(), refusal.get().message()));
         }
         if (refusal.isPresent()) {

@@ -13,6 +13,7 @@ repeat what the reference decided, so a database that was down catches up when i
 | a write, as you would to PostgreSQL | the answer once the reference applied it: `INSERT 0 1`, or PostgreSQL's SQLSTATE with `E-SGC-170`, which names the transaction and no value, and no database keeps its rows |
 | a write marked `/* sgc: async */` | the answer once the log holds it, with the transaction's ID; ask for its outcome by that ID |
 | a write whose outcome is not there by its deadline and one more apply run | `40003` with `E-SGC-169`, which names the transaction: it may still be applied, so ask for its outcome before you send it again, or send it with an idempotency key |
+| a write sent for a declaration that was dropped since | `55000` with `E-SGC-175`; send it again, and it goes into the log of the schema's current declaration |
 | a write while the object storage does not answer | `08001` with the storage's error code and its mitigation; nothing is kept, so send it again once the storage answers |
 | writes inside `BEGIN ... COMMIT` | each write is taken at once; at `COMMIT` they go into the log as one transaction, and `COMMIT` is answered from its outcome, or `ROLLBACK` with PostgreSQL's SQLSTATE and `E-SGC-170` |
 | a structure change, such as `CREATE TABLE`, `ALTER TABLE`, or `DROP INDEX` | its command tag once the reference applied it; every database runs it as the schema's owner role, so the owner role owns what it creates |

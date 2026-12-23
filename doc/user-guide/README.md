@@ -323,7 +323,12 @@ fit. Later, the readiness checks every declared database again: a database where
 turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`.
 
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
-DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`.
+DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's
+transaction log: a write the log holds that no database applied yet is never applied, the log's objects stay in object
+storage for `sgc.gateway.buffer.retention`, and a write sent later for the dropped declaration is refused with `55000`
+and `E-SGC-175`. While the instance group cannot end the log, the drop is refused with `57P03` and `E-SGC-176`, and the
+declaration stays. A new declaration of the schema gets a log of its own, with another identity, whose positions go on
+from the old log's last one.
 
 Until then, a replicable configuration of the older kind is written by the DBA into the configuration database, without
 an audit row:

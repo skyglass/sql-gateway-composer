@@ -91,9 +91,10 @@ Feature: exclusive-write-submitter
     Then the schema's transaction log holds each write once, in one order
     And "rewind-bank" and "rewind-bank-copy" applied them in that order
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1
+  @id:scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Keep the log after a drop, and start a new log with its own identity on a new declaration
     Given teller wrote a transfer into "bank.transfers"
     When Dana drops the exclusive replicable virtual schema "bank" and declares it again

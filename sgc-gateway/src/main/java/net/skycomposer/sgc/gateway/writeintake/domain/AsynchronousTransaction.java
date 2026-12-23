@@ -32,11 +32,33 @@ import net.skycomposer.sgc.database.spi.SlotKind;
  * @param deadline       the moment after which it must not be applied ({@code dom~write-deadline~1}); empty for none
  * @param answered       whether its client waits for its outcome, which then answers a failure, so the apply keeps no
  *                       dead letter of it
+ * @param logIdentity    the log identity of its exclusive replicable virtual schema's declaration, which a dropped
+ *                       declaration's log refuses (ADR-154); empty for a buffered schema
  */
 @ValueObject
 public record AsynchronousTransaction(String reference, String schema, List<Write> writes,
         Optional<String> idempotencyKey, String searchPath, String role, Optional<ProducerMark> producer,
-        Optional<java.time.Instant> deadline, boolean answered) {
+        Optional<java.time.Instant> deadline, boolean answered, Optional<String> logIdentity) {
+
+    /**
+     * A transaction of a schema without a log identity.
+     *
+     * @param reference      the reference its schema belongs to
+     * @param schema         the buffered schema it writes
+     * @param writes         its writes, in order, at least one
+     * @param idempotencyKey the client's idempotency key; empty for none
+     * @param searchPath     the session's {@code search_path} at intake
+     * @param role           the session's role at intake
+     * @param producer       the producer that names it in its sequence; empty for none
+     * @param deadline       the moment after which it must not be applied; empty for none
+     * @param answered       whether its client waits for its outcome
+     */
+    public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+            final Optional<String> idempotencyKey, final String searchPath, final String role,
+            final Optional<ProducerMark> producer, final Optional<java.time.Instant> deadline, final boolean answered) {
+        this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, answered,
+                Optional.empty());
+    }
 
     /**
      * A transaction whose client does not wait for its outcome.
@@ -80,6 +102,7 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
         Objects.requireNonNull(idempotencyKey, "idempotencyKey must not be null");
         Objects.requireNonNull(searchPath, "searchPath must not be null");
         Objects.requireNonNull(role, "role must not be null");
+        Objects.requireNonNull(logIdentity, "logIdentity must not be null");
         writes = List.copyOf(writes);
         if (writes.isEmpty()) {
             throw new IllegalArgumentException("An asynchronous transaction holds at least one write.");
