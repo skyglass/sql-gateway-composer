@@ -288,7 +288,31 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         return ran;
     }
 
-    private Connection login(final String who) throws SQLException {
+    /**
+     * @param database the reference or the subscriber
+     * @return a session of the database's apply login, straight to PostgreSQL, as the schema's owner role
+     */
+    public static Connection ownerSession(final String database) throws SQLException {
+        final PostgreSQLContainer container = SharedTestDatabase.container();
+        final Properties login = new Properties();
+        login.setProperty("user", TestProtocolConnector.APPLY_USER);
+        login.setProperty("password", TestProtocolConnector.APPLY_PASSWORD);
+        final Connection apply = DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
+                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + databaseOf(database), login);
+        try (Statement statement = apply.createStatement()) {
+            statement.execute("SET ROLE " + OWNER);
+        } catch (final SQLException exception) {
+            apply.close();
+            throw exception;
+        }
+        return apply;
+    }
+
+    /**
+     * @param who the login, the DBA's or the teller's
+     * @return a session through the gateway on the reference
+     */
+    public Connection login(final String who) throws SQLException {
         if (SharedTestDatabase.DBA.equals(who)) {
             final Properties login = new Properties();
             login.setProperty("user", SharedTestDatabase.DBA);
@@ -304,15 +328,8 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
      * @return the first value of the last statement's answer, if it answers rows
      */
     public static String asOwner(final String database, final String... statements) throws SQLException {
-        final PostgreSQLContainer container = SharedTestDatabase.container();
-        final Properties login = new Properties();
-        login.setProperty("user", TestProtocolConnector.APPLY_USER);
-        login.setProperty("password", TestProtocolConnector.APPLY_PASSWORD);
         String value = null;
-        try (Connection apply = DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
-                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + databaseOf(database), login);
-                Statement statement = apply.createStatement()) {
-            statement.execute("SET ROLE " + OWNER);
+        try (Connection apply = ownerSession(database); Statement statement = apply.createStatement()) {
             for (final String sql : statements) {
                 if (statement.execute(sql)) {
                     try (ResultSet rows = statement.getResultSet()) {

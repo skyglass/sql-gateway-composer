@@ -85,7 +85,7 @@ Feature: exclusive-schema-declarer
     And the other is refused with SQLSTATE "42P06" and error code "E-SGC-159"
     And schema "bank" has one declaration and one audit row
 
-  @id:scn~statement-intake.exclusive-schema-declarer-refuses-writes-until-the-log-is-written~1
+  @id:scn~statement-intake.exclusive-schema-declarer-routes-statements-into-a-declared-schema~1
   # Covers: req~create-an-exclusive-replicable-virtual-schema~1
   # Covers: uc~statement-intake.exclusive-schema-declarer~1
   # Needs: at

@@ -212,7 +212,7 @@ public class ExclusiveSchemaDeclarerUseCaseAcceptanceTest {
         runs.forEach(run -> this.together.add(run.join()));
     }
 
-    // [at -> scn~statement-intake.exclusive-schema-declarer-refuses-writes-until-the-log-is-written~1]
+    // [at -> scn~statement-intake.exclusive-schema-declarer-routes-statements-into-a-declared-schema~1]
     // [at -> scn~statement-intake.exclusive-write-submitter-runs-a-structure-change-as-the-owner-role~1]
     @When("{word} runs {string} through the gateway")
     public void runsThroughTheGateway(final String who, final String sql) {

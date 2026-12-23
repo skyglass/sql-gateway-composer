@@ -35,9 +35,10 @@ Feature: exclusive-write-submitter
     Then teller is answered with the first transaction's ID
     And "rewind-bank" and "rewind-bank-copy" each hold the row once
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1
+  @id:scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario Outline: Answer a constraint violation with PostgreSQL's SQLSTATE, keep no row, and name no value
     Given "bank.transfers" holds a row with id "0b5e1d40-9f6c-4a7e-8d2a-3c1f0e9b7a11"
     When teller sends "INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('0b5e1d40-9f6c-4a7e-8d2a-3c1f0e9b7a11', 5, now())" as <shape>
