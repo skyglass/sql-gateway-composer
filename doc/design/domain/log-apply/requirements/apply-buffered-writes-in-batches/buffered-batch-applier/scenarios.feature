@@ -88,6 +88,39 @@ Feature: buffered-batch-applier
     Then the row 34 of "transfers.transfer" exists once the gateway applied the log
     And schema "transfers" is registered again with the audit row "- -> BUFFERED"
 
+
+  @pending
+  @id:scn~log-apply.buffered-batch-applier-refuses-a-transaction-over-the-changed-row-limit~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  Scenario: Keep a transaction that changes more rows than the limit as a dead letter, and apply the rest of its batch
+    Given the changed-row limit of the apply is 2
+    And "transfers.transfer" holds the rows 41, 42, and 43
+    When the teller sends an asynchronous deposit 44, an update of the rows 41 to 43, and a deposit 45 through the gateway
+    Then the deposits 44 and 45 are in "transfers.transfer" once the gateway applied the log
+    And the update is a dead letter whose reason names the changed-row limit, and the rows 41 to 43 are unchanged
+
+  @pending
+  @id:scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  Scenario: Warn once when the oldest unapplied entry of a schema is older than its limit
+    Given the age limit of an unapplied entry is 1 second
+    And "rewind-bank" does not answer
+    When the teller sends an asynchronous deposit through the gateway
+    Then the age of the oldest unapplied entry of schema "transfers" passes 1 second
+    And the gateway logs one warning with an error code and a mitigation that names schema "transfers"
+    And once "rewind-bank" answers again and the deposit is applied, the age is 0
+
+  @pending
+  @id:scn~log-apply.buffered-batch-applier-keeps-its-session-for-the-leaders-term~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  Scenario: Keep one apply session and the applied position for the leader's term, and read them again after a change
+    When the teller sends asynchronous deposits through the gateway in three apply runs
+    Then the apply opened one session to "rewind-bank" for the three runs and read the applied position once
+    And after another instance becomes the leader, its apply opens its own session and reads the position again
+
   @pending
   @id:scn~log-apply.buffered-batch-applier-loses-nothing-in-a-crash~1
   # Covers: req~apply-buffered-writes-in-batches~2
