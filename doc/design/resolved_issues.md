@@ -8,6 +8,11 @@
   application's aggregates (`publish-domain-schemas-and-translate-event-sourcing-messages`).
 * **Extension syntax such as `AS OF TIMESTAMP` in OS-1.** Plain SQL on validity periods comes first; the syntax is
   OS-3 (`query-state-as-of-a-time-with-extension-syntax`).
+* **Logical types over serialization formats (Avro, Protobuf, JSON), a separate catalog of definitions, and federated
+  reads across different stores** (Robert Yokota, "The Streamhouse as a Logical Database", 2026-12-23). The gateway
+  stores SQL and passes it through unchanged, its definitions live in the configuration tables (ADR-77), and reads
+  stay the database's own SQL; adopted instead: the read boundary and freshness contract, a subscriber added by one
+  declaration, and stable column identities (maintainer, 2026-12-23: "confirm all").
 
 ## Reviewed: Microservice Design and Event-Driven Architecture (2026-12-07)
 
