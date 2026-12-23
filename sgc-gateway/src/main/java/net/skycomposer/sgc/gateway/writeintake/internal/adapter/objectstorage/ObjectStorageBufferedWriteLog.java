@@ -224,7 +224,8 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
         final Instant now = Instant.now();
         final IntakeBatch proposed = new IntakeBatch(objectKey, transactions,
                 now.getEpochSecond() * 1_000_000L + now.getNano() / 1_000);
-        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, proposed.metadata())
+        final IntakeBatch uploaded = batch;
+        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, proposed.metadata(IntakeBatch.sha256(content)))
                 .thenCompose(index -> acceptances)
                 .orTimeout(this.settings.requestTimeout().toMillis() * 2, TimeUnit.MILLISECONDS)
                 .whenComplete((accepted, failure) -> {
@@ -232,6 +233,7 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
                         this.positions.forget(objectKey);
                         fail(pendings, failure);
                     } else {
+                        this.positions.uploaded().put(uploaded);
                         for (int ordinal = 0; ordinal < pendings.size(); ++ordinal) {
                             pendings.get(ordinal).answer().complete(accepted.get(ordinal));
                         }

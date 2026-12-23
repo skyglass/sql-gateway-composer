@@ -286,12 +286,12 @@ class BufferedWriteLogPositionsTest {
         // the same state in format 2, which had no releases
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
         // the producer sessions of format 7: their count; the acceptance times of format 8: the last, and their count;
-        // and the ended log identities of format 9: their count
+        // the ended log identities of format 9: their count; and the checksums and halts of format 10: their counts
         final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
-                current.length - transactions - Long.BYTES - 3 * Integer.BYTES);
+                current.length - transactions - Long.BYTES - 5 * Integer.BYTES);
         formatTwo[3] = 2;
         final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
         restored.restore(formatTwo);
@@ -647,5 +647,41 @@ class BufferedWriteLogPositionsTest {
         assertThat(accepted.join()).extracting(acceptance -> acceptance.refusal().isPresent())
                 .containsExactly(true, false);
         assertThat(new BufferedWriteLogEnds(restored).kind()).isEqualTo(BufferedWriteLogPositions.ENDED_KIND);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void readsNothingAtOrAfterAHaltKeepsItInTheSnapshotAndForgetsItWithTheEndedLog() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(declared("t-1", null, "log-1")))
+                .metadata("ab".repeat(32)));
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-2", null, "log-1")));
+        final BufferedWriteLogPositions.Halt halt = new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 2,
+                "intake/gw-1/1/2", "missing");
+
+        positions.halted(halt, false);
+        positions.halted(new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 3, "intake/gw-1/1/3", "changed"),
+                false);
+
+        assertThat(positions.digest("intake/gw-1/1/1")).contains("ab".repeat(32));
+        assertThat(positions.digest("intake/gw-1/1/2")).isEmpty();
+        assertThat(positions.firstPosition("rewind-bank", "bank", "intake/gw-1/1/2")).contains(2L);
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10)).extracting("position")
+                .containsExactly(1L);
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(positions.snapshot());
+        assertThat(restored.halts()).containsExactly(halt);
+        assertThat(restored.digest("intake/gw-1/1/1")).contains("ab".repeat(32));
+        restored.halted(new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 3, "intake/gw-1/1/3", "changed"),
+                true);
+        assertThat(restored.halts()).as("a lift of another object changes nothing").containsExactly(halt);
+        restored.halted(halt, true);
+        assertThat(restored.committedAfter("rewind-bank", "bank", 0, 10)).extracting("position")
+                .containsExactly(1L, 2L);
+
+        positions.ended("rewind-bank", "bank", "log-1", 1_000);
+        assertThat(positions.halt("rewind-bank", "bank")).isEmpty();
+        positions.removed("intake/gw-1/1/1");
+        assertThat(positions.digest("intake/gw-1/1/1")).isEmpty();
     }
 }

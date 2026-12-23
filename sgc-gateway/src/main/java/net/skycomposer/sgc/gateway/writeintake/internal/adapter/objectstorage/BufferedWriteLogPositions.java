@@ -51,11 +51,13 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final String APPLIED_KIND = "buffered-write-applied";
     /** The kind of the entry that ends the log of a dropped declaration of an exclusive replicable virtual schema. */
     static final String ENDED_KIND = "buffered-write-log-ended";
+    /** The kind of the entry that halts a schema's log at a missing or changed batch object, or lifts the halt. */
+    static final String HALT_KIND = "buffered-write-log-halt";
     /** The check of the refusal of a transaction whose declaration's log ended. */
     static final String ENDED_CHECK = "log-ended";
     /** The kind of the entry that records a batch object the retention removed. */
     static final String REMOVED_KIND = "buffered-write-removed";
-    private static final int SNAPSHOT_FORMAT = 9;
+    private static final int SNAPSHOT_FORMAT = 10;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
 
@@ -70,6 +72,11 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private final LinkedHashMap<String, Long> released = new LinkedHashMap<>();
     /** The log identities of the declarations whose log a DROP ended, which refuse every later transaction. */
     private final LinkedHashSet<String> ended = new LinkedHashSet<>();
+    /** The SHA-256 of each batch object the group knows, by its key, which every read of the object checks. */
+    private final LinkedHashMap<String, String> digests = new LinkedHashMap<>();
+    /** The halt of each schema's log at a batch object that is missing or changed in object storage. */
+    private final Map<LogId, Halt> halts = new HashMap<>();
+    private final UploadedBatches uploaded = new UploadedBatches();
     private final Map<LogId, NavigableMap<Long, List<CompletableFuture<Void>>>> appliedWaits = new HashMap<>();
     private final Map<OutcomeId, List<CompletableFuture<RecordedOutcome>>> outcomeWaits = new HashMap<>();
     private long clock;
@@ -124,6 +131,19 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      * @param objectKey     the key of its batch's object
      * @param ordinal       its place in the batch, from 0
      */
+    /**
+     * The halt of a schema's log at a batch object that is missing or changed in object storage: no database applies
+     * an entry at or after its position until the object is back as it was committed.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the first position of the object's transactions in the schema's log
+     * @param objectKey the object's key
+     * @param damage    what is wrong with it: {@code missing} or {@code changed}
+     */
+    record Halt(String reference, String schema, long position, String objectKey, String damage) {
+    }
+
     record Committed(long position, String transactionId, String objectKey, int ordinal, long acceptedAt) {
         Committed(final long position, final String transactionId, final String objectKey, final int ordinal) {
             this(position, transactionId, objectKey, ordinal, 0);
@@ -155,6 +175,9 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     @Override
     public void apply(final long index, final byte[] metadata) {
         final IntakeBatch.Metadata batch = IntakeBatch.readMetadata(metadata);
+        synchronized (this) {
+            batch.contentDigest().ifPresent(digest -> this.digests.put(batch.objectKey(), digest));
+        }
         final List<BufferAcceptance> acceptances = new ArrayList<>(batch.transactions().size());
         final Set<LogId> grown = new LinkedHashSet<>();
         synchronized (this) {
@@ -262,9 +285,69 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             }
         }
         this.keys.keySet().removeIf(key -> key.log().equals(log));
+        this.halts.remove(log);
         this.appliedPositions.merge(log, last, Math::max);
         this.producers.applied(reference, schema, last);
         wake(log);
+    }
+
+    /** @return the cache of the batches this instance uploaded */
+    UploadedBatches uploaded() {
+        return this.uploaded;
+    }
+
+    /**
+     * @param objectKey a batch object's key
+     * @return the SHA-256 its commit entry recorded; empty for an object committed before checksums were kept
+     */
+    synchronized Optional<String> digest(final String objectKey) {
+        return Optional.ofNullable(this.digests.get(objectKey));
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param objectKey a batch object's key
+     * @return the first position of the object's transactions that the schema's log still holds
+     */
+    synchronized Optional<Long> firstPosition(final String reference, final String schema, final String objectKey) {
+        final NavigableMap<Long, Committed> log = this.logs.get(new LogId(reference, schema));
+        return log == null ? Optional.empty() : log.values().stream()
+                .filter(committed -> committed.objectKey().equals(objectKey)).map(Committed::position).findFirst();
+    }
+
+    /**
+     * Halts a schema's log at a missing or changed batch object, or lifts its halt at that object, as the instance
+     * group committed it; a halt at a later position than the current one changes nothing.
+     *
+     * @param halt   the halt
+     * @param lifted whether the object is back as it was committed
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized void halted(final Halt halt, final boolean lifted) {
+        final LogId log = new LogId(halt.reference(), halt.schema());
+        final Halt current = this.halts.get(log);
+        if (lifted) {
+            if (current != null && current.objectKey().equals(halt.objectKey())) {
+                this.halts.remove(log);
+            }
+        } else if (current == null || halt.position() < current.position()) {
+            this.halts.put(log, halt);
+        }
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return the halt of the schema's log; empty while it goes on
+     */
+    synchronized Optional<Halt> halt(final String reference, final String schema) {
+        return Optional.ofNullable(this.halts.get(new LogId(reference, schema)));
+    }
+
+    /** @return every halted log, by schema */
+    synchronized List<Halt> halts() {
+        return this.halts.values().stream().sorted(java.util.Comparator.comparing(Halt::schema)).toList();
     }
 
     private void remember(final KnownTransaction transaction) {
@@ -398,6 +481,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     /** @param objectKey a released batch object the retention removed from object storage */
     synchronized void removed(final String objectKey) {
         this.released.remove(objectKey);
+        this.digests.remove(objectKey);
     }
 
     /**
@@ -442,8 +526,14 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      */
     synchronized List<Committed> committedAfter(final String reference, final String schema, final long position,
             final int limit) {
-        final NavigableMap<Long, Committed> log = this.logs.get(new LogId(reference, schema));
-        return log == null ? List.of() : log.tailMap(position, false).values().stream().limit(limit).toList();
+        final LogId id = new LogId(reference, schema);
+        final NavigableMap<Long, Committed> log = this.logs.get(id);
+        if (log == null) {
+            return List.of();
+        }
+        final Halt halt = this.halts.get(id);
+        final NavigableMap<Long, Committed> open = halt == null ? log : log.headMap(halt.position(), false);
+        return open.tailMap(position, false).values().stream().limit(limit).toList();
     }
 
     private void remember(final OutcomeId id, final LogApplier.TransactionOutcome outcome) {
@@ -598,6 +688,15 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             for (final String identity : this.ended) {
                 IntakeBatch.writeText(out, identity);
             }
+            out.writeInt(this.digests.size());
+            for (final Map.Entry<String, String> digest : this.digests.entrySet()) {
+                IntakeBatch.writeText(out, digest.getKey());
+                IntakeBatch.writeText(out, digest.getValue());
+            }
+            out.writeInt(this.halts.size());
+            for (final Halt halt : this.halts.values()) {
+                BufferedWriteLogHalts.writeHalt(out, halt);
+            }
         });
     }
 
@@ -659,6 +758,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.unapplied.clear();
         this.released.clear();
         this.ended.clear();
+        this.digests.clear();
+        this.halts.clear();
         this.producers.clear();
         this.clock = 0;
         this.lastAccepted = 0;
@@ -703,6 +804,17 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             final int count = in.readInt();
             for (int number = 0; number < count; ++number) {
                 this.ended.add(IntakeBatch.readText(in));
+            }
+        }
+        if (format >= 10) {
+            final int count = in.readInt();
+            for (int number = 0; number < count; ++number) {
+                this.digests.put(IntakeBatch.readText(in), IntakeBatch.readText(in));
+            }
+            final int halted = in.readInt();
+            for (int number = 0; number < halted; ++number) {
+                final Halt halt = BufferedWriteLogHalts.readHalt(in);
+                this.halts.put(new LogId(halt.reference(), halt.schema()), halt);
             }
         }
     }

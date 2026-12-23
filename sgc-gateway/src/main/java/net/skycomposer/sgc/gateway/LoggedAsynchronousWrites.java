@@ -81,6 +81,29 @@ public interface LoggedAsynchronousWrites {
         return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
 
+    /**
+     * Reads the committed transactions after a position from object storage, each batch checked against the SHA-256
+     * its commit entry recorded, as every database but an exclusive schema's reference reads them (ADR-154).
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the position after which to read
+     * @param limit     how many transactions to read at most
+     * @return the committed transactions after the position, in log order, up to a halt of the schema's log
+     */
+    default List<Logged> afterFromStorage(final String reference, final String schema, final long position,
+            final int limit) {
+        return after(reference, schema, position, limit);
+    }
+
+    /**
+     * @return a message with its error code for each schema's log that halted at a missing or changed batch object,
+     *         which the gateway's readiness names
+     */
+    default List<String> halts() {
+        return List.of();
+    }
+
     /** How many transactions' outcomes the instance group keeps. */
     int KEPT_OUTCOMES = 100_000;
 

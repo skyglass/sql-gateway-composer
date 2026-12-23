@@ -152,6 +152,7 @@ public class ExclusiveSchemaDeclarerUseCase {
                 }
             }
         }
+        problems.addAll(this.logs.halts());
         return problems;
     }
 

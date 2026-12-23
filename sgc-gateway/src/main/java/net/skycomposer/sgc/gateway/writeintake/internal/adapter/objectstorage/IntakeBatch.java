@@ -31,7 +31,7 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
 record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt) {
     private static final int CONTENT_FORMAT = 4;
     private static final int DIGEST_BYTES = 64;
-    private static final int METADATA_FORMAT = 6;
+    private static final int METADATA_FORMAT = 7;
 
     IntakeBatch {
         Objects.requireNonNull(objectKey, "objectKey must not be null");
@@ -72,10 +72,15 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
      * @param transactions each transaction's ID, schema, idempotency key, and digest, in the batch's order
      * @param proposedAt   the proposing instance's time in epoch microseconds; 0 when the metadata carries none
      */
-    record Metadata(String objectKey, List<Entry> transactions, long proposedAt) {
+    record Metadata(String objectKey, List<Entry> transactions, long proposedAt, Optional<String> contentDigest) {
         Metadata {
             Objects.requireNonNull(objectKey, "objectKey must not be null");
+            Objects.requireNonNull(contentDigest, "contentDigest must not be null");
             transactions = List.copyOf(transactions);
+        }
+
+        Metadata(final String objectKey, final List<Entry> transactions, final long proposedAt) {
+            this(objectKey, transactions, proposedAt, Optional.empty());
         }
 
         Metadata(final String objectKey, final List<Entry> transactions) {
@@ -123,7 +128,7 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
 
     /** @return how many bytes the metadata of a batch without transactions holds, for its object key */
     static int metadataBytes(final String objectKey) {
-        return 4 + 4 + utf8(objectKey) + 8 + 4;
+        return 4 + 4 + utf8(objectKey) + 8 + 4 + 1 + 4 + DIGEST_BYTES;
     }
 
     /** @return the bytes of the batch's object */
@@ -163,6 +168,16 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
 
     /** @return the bytes of the batch's metadata, which the instance group commits */
     byte[] metadata() {
+        return metadata(null);
+    }
+
+    /**
+     * @param contentDigest the SHA-256 of the batch's object, in hexadecimal, which every read of the object checks;
+     *                      {@code null} for none
+     * @return the batch's metadata, which the instance group commits
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    byte[] metadata(final String contentDigest) {
         return write(out -> {
             out.writeInt(METADATA_FORMAT);
             writeText(out, this.objectKey);
@@ -183,6 +198,7 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 }
                 writeOptional(out, logged.transaction().logIdentity().orElse(null));
             }
+            writeOptional(out, contentDigest);
         });
     }
 
@@ -192,6 +208,19 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
      * @return the batch
      * @throws IllegalStateException with {@code E-SGC-103} when the bytes are no batch
      */
+    /**
+     * @param content the bytes of a batch's object
+     * @return their SHA-256 in hexadecimal
+     */
+    static String sha256(final byte[] content) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(content));
+        } catch (final java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("Every Java runtime provides SHA-256.", exception);
+        }
+    }
+
     static IntakeBatch readContent(final String objectKey, final byte[] content) {
         return read(content, in -> {
             final int format = in.readInt();
@@ -274,7 +303,9 @@ record IntakeBatch(String objectKey, List<Logged> transactions, long proposedAt)
                 final Optional<String> identity = format < 6 ? Optional.empty() : Optional.ofNullable(readOptional(in));
                 entries.add(new Entry(transactionId, reference, schema, key, digest, role, mark, identity));
             }
-            return new Metadata(objectKey, entries, proposedAt);
+            final Optional<String> contentDigest = format < 7 ? Optional.empty()
+                    : Optional.ofNullable(readOptional(in));
+            return new Metadata(objectKey, entries, proposedAt, contentDigest);
         });
     }
 

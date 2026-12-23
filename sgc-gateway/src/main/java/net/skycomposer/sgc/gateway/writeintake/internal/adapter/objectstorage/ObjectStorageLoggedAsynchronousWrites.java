@@ -2,10 +2,12 @@ package net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
 
@@ -101,11 +103,35 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
     @Override
     public synchronized List<Logged> after(final String reference, final String schema, final long position,
             final int limit) {
+        return read(reference, schema, position, limit, false);
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public synchronized List<Logged> afterFromStorage(final String reference, final String schema,
+            final long position, final int limit) {
+        return read(reference, schema, position, limit, true);
+    }
+
+    /**
+     * Reads the committed transactions after a position, up to the first batch object that is missing or changed in
+     * object storage, whose first position the instance group then halts the schema's log at; a halted log is checked
+     * again at each read, and goes on once its object is back as it was committed.
+     */
+    private List<Logged> read(final String reference, final String schema, final long position, final int limit,
+            final boolean fromStorage) {
+        this.positions.halt(reference, schema).ifPresent(this::liftWhenRestored);
         final List<Logged> logged = new ArrayList<>();
+        final Map<String, Optional<IntakeBatch>> read = new HashMap<>();
         for (final BufferedWriteLogPositions.Committed committed : this.positions.committedAfter(reference, schema,
                 position, limit)) {
-            final AsynchronousTransaction transaction = batch(committed.objectKey()).transactions()
-                    .get(committed.ordinal()).transaction();
+            final Optional<IntakeBatch> batch = read.computeIfAbsent(committed.objectKey(),
+                    key -> fromStorage ? checked(reference, schema, key) : batch(reference, schema, key));
+            if (batch.isEmpty()) {
+                break;
+            }
+            final AsynchronousTransaction transaction = batch.get().transactions().get(committed.ordinal())
+                    .transaction();
             logged.add(new Logged(committed.position(), committed.transactionId(), transaction.idempotencyKey(),
                     transaction.searchPath(), transaction.writes().stream()
                             .map(write -> new LogApplier.Write(write.sql(), filled(write, committed.acceptedAt())))
@@ -113,6 +139,17 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
                     transaction.deadline(), transaction.answered()));
         }
         return logged;
+    }
+
+    @Override
+    public List<String> halts() {
+        return this.positions.halts().stream().map(halt -> ErrorMessage.error("E-SGC-177")
+                .message("The transaction log of schema {{schema}} halted at position {{position}}: its batch "
+                        + "{{object}} is {{damage|uq}} in object storage, so no database applies a transaction at or "
+                        + "after it.", halt.schema(), halt.position(), halt.objectKey(), halt.damage())
+                .mitigation("Restore the object from a backup of the object storage; the log goes on by itself once "
+                        + "the object is back as it was committed.")
+                .toString()).toList();
     }
 
     /**
@@ -137,18 +174,72 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         return parameters;
     }
 
-    private IntakeBatch batch(final String objectKey) {
+    /** Reads a batch for the reference: from this instance's memory when it uploaded it, else from object storage. */
+    private Optional<IntakeBatch> batch(final String reference, final String schema, final String objectKey) {
+        final Optional<IntakeBatch> uploaded = this.positions.uploaded().get(objectKey);
+        if (uploaded.isPresent()) {
+            return uploaded;
+        }
         final IntakeBatch cached = this.batches.get(objectKey);
         if (cached != null) {
-            return cached;
+            return Optional.of(cached);
         }
-        final IntakeBatch read = IntakeBatch.readContent(objectKey, this.storage.read(objectKey)
-                .orElseThrow(() -> new IllegalStateException(ErrorMessage.error("E-SGC-115")
-                        .message("The batch {{object}} of the write log is missing in object storage.", objectKey)
-                        .mitigation("Restore the object from a backup of the bucket; until then the schemas whose "
-                                + "transactions it holds are not applied.")
-                        .toString())));
-        this.batches.put(objectKey, read);
+        final Optional<IntakeBatch> read = checked(reference, schema, objectKey);
+        read.ifPresent(batch -> this.batches.put(objectKey, batch));
         return read;
+    }
+
+    /**
+     * Reads a batch from object storage and checks it against the SHA-256 its commit entry recorded; a missing or
+     * changed object halts the schema's log at its first position.
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private Optional<IntakeBatch> checked(final String reference, final String schema, final String objectKey) {
+        final Inspection inspection = inspect(objectKey);
+        if (inspection.damage().isPresent()) {
+            final String damage = inspection.damage().get();
+            this.positions.firstPosition(reference, schema, objectKey).ifPresent(position -> this.group.propose(
+                    BufferedWriteLogPositions.HALT_KIND, "halt/" + objectKey + "/" + java.util.UUID.randomUUID(),
+                    BufferedWriteLogHalts.entry(new BufferedWriteLogPositions.Halt(reference, schema, position,
+                            objectKey, damage), false))
+                    .exceptionally(failure -> {
+                        LOG.log(System.Logger.Level.DEBUG, "The halt of {0} is proposed again at the next read: {1}",
+                                schema, failure.getMessage());
+                        return 0L;
+                    }));
+        }
+        return inspection.batch();
+    }
+
+    /**
+     * What a read of a batch object found: the batch, or what is wrong with the object, {@code missing} or
+     * {@code changed}.
+     */
+    private record Inspection(Optional<IntakeBatch> batch, Optional<String> damage) {
+    }
+
+    /** Reads a batch object; an object storage that does not answer throws, since nothing is known of it then. */
+    private Inspection inspect(final String objectKey) {
+        final Optional<byte[]> content = this.storage.read(objectKey);
+        if (content.isEmpty()) {
+            return new Inspection(Optional.empty(), Optional.of("missing"));
+        }
+        final Optional<String> expected = this.positions.digest(objectKey);
+        if (expected.isPresent() && !expected.get().equals(IntakeBatch.sha256(content.get()))) {
+            return new Inspection(Optional.empty(), Optional.of("changed"));
+        }
+        try {
+            return new Inspection(Optional.of(IntakeBatch.readContent(objectKey, content.get())), Optional.empty());
+        } catch (final IllegalStateException malformed) {
+            return new Inspection(Optional.empty(), Optional.of("changed"));
+        }
+    }
+
+    private void liftWhenRestored(final BufferedWriteLogPositions.Halt halt) {
+        if (inspect(halt.objectKey()).damage().isEmpty()) {
+            this.group.propose(BufferedWriteLogPositions.HALT_KIND, "lift/" + halt.objectKey() + "/"
+                    + java.util.UUID.randomUUID(), BufferedWriteLogHalts.entry(halt, true))
+                    .exceptionally(failure -> 0L);
+        }
     }
 }

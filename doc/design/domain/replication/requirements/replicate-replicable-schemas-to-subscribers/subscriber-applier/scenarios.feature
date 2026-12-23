@@ -29,24 +29,27 @@ Feature: subscriber-applier
     When teller writes two transfers through the gateway, and "rewind-bank-copy" answers again
     Then "rewind-bank-copy" applies both transfers once, in log order, and holds the same rows as "rewind-bank"
 
-  @pending @id:scn~replication.subscriber-applier-fences-a-former-leaders-apply~1
+  @id:scn~replication.subscriber-applier-fences-a-former-leaders-apply~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1
+  # Needs: at
   Scenario: Change nothing by the apply of a former leader
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
     And a new leader applied the log of schema "bank" on "rewind-bank-copy" with a higher term
     When the former leader's apply commits a transaction on "rewind-bank-copy"
     Then it changes no row and records nothing, and it stops as fenced
 
-  @pending @id:scn~replication.subscriber-applier-halts-at-a-damaged-chunk~1
+  @id:scn~replication.subscriber-applier-halts-at-a-damaged-chunk~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1
+  # Needs: at
   Scenario Outline: Halt the log at a damaged or missing chunk
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
     And teller wrote two transfers that the log holds in one chunk
     When the chunk is <damage> in the object storage before "rewind-bank-copy" applied it
     Then the log halts at the chunk's first position, and no database applies an entry at or after it
     And the gateway's readiness names schema "bank" and the chunk's first position
+    And once the chunk is restored, the log goes on and "rewind-bank-copy" catches up
 
     Examples:
       | damage  |

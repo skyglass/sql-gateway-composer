@@ -67,6 +67,10 @@ class ObjectStorageBufferedWriteLogTest {
                 for (final BufferedWriteLogPositions peer : this.peers) {
                     if (BufferedWriteLogPositions.REMOVED_KIND.equals(kind)) {
                         peer.removed(IntakeBatch.read(metadata, IntakeBatch::readText));
+                    } else if (BufferedWriteLogPositions.HALT_KIND.equals(kind)) {
+                        new BufferedWriteLogHalts(peer).apply(committed, metadata);
+                    } else if (BufferedWriteLogPositions.ENDED_KIND.equals(kind)) {
+                        new BufferedWriteLogEnds(peer).apply(committed, metadata);
                     } else {
                         (BufferedWriteLogPositions.APPLIED_KIND.equals(kind) ? new BufferedWriteAppliedPositions(peer)
                                 : peer).apply(committed, metadata);

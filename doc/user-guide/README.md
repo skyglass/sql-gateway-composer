@@ -320,7 +320,11 @@ into the schema is refused with `E-SGC-20`, and reads pass.
 
 The gateway checks the databases in the order the statement names them, and refuses with the first one that is not
 fit. Later, the readiness checks every declared database again: a database where another login may write the schema
-turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`.
+turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`. Each batch of
+the schema's transaction log is checked against the SHA-256 its commit recorded whenever a database reads it from object
+storage: a batch that is missing or changed there halts the schema's log at its first position, so no database applies a
+transaction at or after it, and the readiness is down with `E-SGC-177`, naming the schema, the position, and the object.
+Restore the object from a backup of the object storage, and the log goes on by itself.
 
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
 DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's

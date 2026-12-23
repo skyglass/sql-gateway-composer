@@ -34,12 +34,12 @@ class IntakeBatchTest {
     @Test
     void commitsOnlyTheObjectKeyAndEachTransactionsIdSchemaAndKey() {
         final IntakeBatch batch = batch();
-        final byte[] metadata = batch.metadata();
+        final byte[] metadata = batch.metadata(IntakeBatch.sha256(new byte[0]));
         assertThat(IntakeBatch.readMetadata(metadata)).isEqualTo(new IntakeBatch.Metadata("intake/gw-1/1/1",
                 List.of(new IntakeBatch.Entry("t-1", "rewind-bank", "transfers", Optional.of("pay-1"),
                         Optional.of(transaction("transfers", "pay-1").digest()), Optional.of("teller")),
                         new IntakeBatch.Entry("t-2", "rewind-bank", "cards", Optional.empty(), Optional.empty(),
-                                Optional.of("teller")))));
+                                Optional.of("teller"))), 0, Optional.of(IntakeBatch.sha256(new byte[0]))));
         assertThat(metadata).hasSize(IntakeBatch.metadataBytes(batch.objectKey())
                 + batch.transactions().stream().mapToInt(IntakeBatch.Logged::metadataBytes).sum());
     }
@@ -59,7 +59,8 @@ class IntakeBatchTest {
                 .deadline()).contains(deadline);
         assertThat(IntakeBatch.readMetadata(batch.metadata()).transactions().getFirst().producer())
                 .contains(new net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark("feed", 2, 17));
-        assertThat(batch.metadata()).hasSize(IntakeBatch.metadataBytes(batch.objectKey())
+        assertThat(batch.metadata(IntakeBatch.sha256(new byte[0])))
+                .hasSize(IntakeBatch.metadataBytes(batch.objectKey())
                 + batch.transactions().getFirst().metadataBytes());
     }
 
@@ -131,7 +132,8 @@ class IntakeBatchTest {
         assertThat(IntakeBatch.readContent(batch.objectKey(), batch.content()).transactions().getFirst().transaction()
                 .writes().getFirst().decided()).isEqualTo(decided);
         assertThat(IntakeBatch.readMetadata(batch.metadata()).proposedAt()).isEqualTo(1_766_400_000_000_000L);
-        assertThat(batch.metadata()).hasSize(IntakeBatch.metadataBytes(batch.objectKey())
+        assertThat(batch.metadata(IntakeBatch.sha256(new byte[0])))
+                .hasSize(IntakeBatch.metadataBytes(batch.objectKey())
                 + batch.transactions().getFirst().metadataBytes());
     }
 
@@ -174,5 +176,16 @@ class IntakeBatchTest {
 
         assertThat(IntakeBatch.readContent(batch.objectKey(), batch.content()).transactions())
                 .extracting(logged -> logged.transaction().answered()).containsExactly(true, false);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void keepsTheChecksumOfTheBatchsObjectInItsMetadata() {
+        final IntakeBatch batch = batch();
+        final String digest = IntakeBatch.sha256(batch.content());
+
+        assertThat(IntakeBatch.readMetadata(batch.metadata(digest)).contentDigest()).contains(digest);
+        assertThat(IntakeBatch.readMetadata(batch.metadata()).contentDigest()).isEmpty();
+        assertThat(digest).hasSize(64).isEqualTo(IntakeBatch.sha256(batch.content()));
     }
 }

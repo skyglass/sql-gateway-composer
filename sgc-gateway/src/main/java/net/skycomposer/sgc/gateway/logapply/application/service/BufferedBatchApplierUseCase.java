@@ -314,7 +314,7 @@ public class BufferedBatchApplierUseCase {
         final boolean follows = exclusive && !database.equals(schemaLog.reference());
         final Map<Long, LogApplier.TransactionOutcome> decided = follows ? referenceOutcomes(schemaLog, tally) : Map.of();
         for (int batches = 0; position < schemaLog.lastPosition() && batches < MAX_BATCHES_PER_RUN; ++batches) {
-            final List<Logged> unapplied = follows ? decidedPrefix(this.log.after(schemaLog.reference(),
+            final List<Logged> unapplied = follows ? decidedPrefix(this.log.afterFromStorage(schemaLog.reference(),
                     schemaLog.schema(), position, this.limits.maxTransactions()), decided)
                     : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
             if (unapplied.isEmpty()) {
