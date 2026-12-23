@@ -52,7 +52,7 @@ class ProviderReferenceCatalogs implements ReferenceCatalogs {
         }
         final Optional<DatabaseProvider> provider = this.providers.provider(database.get().provider());
         final Optional<StructureCatalog> catalog = provider.flatMap(DatabaseProvider::structureCatalog);
-        if (catalog.isEmpty()) {
+        if (provider.isEmpty() || catalog.isEmpty()) {
             return Optional.empty();
         }
         final DatabasePassword password = this.secrets.read(login.get().catalogPassword()).use(DatabasePassword::of);

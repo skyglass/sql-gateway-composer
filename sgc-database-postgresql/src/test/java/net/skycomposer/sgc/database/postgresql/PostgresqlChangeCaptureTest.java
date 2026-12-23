@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 
+import net.skycomposer.sgc.database.spi.CaptureReadiness.CaptureProblem;
 import net.skycomposer.sgc.database.spi.CaptureReadiness.CaptureProblemKind;
 import net.skycomposer.sgc.database.spi.LoginCredentials;
 import net.skycomposer.sgc.database.spi.NativeTransactionLogReader.Capture;
@@ -143,7 +144,7 @@ class PostgresqlChangeCaptureTest {
         this.answers.put("current_setting", List.<Object[]>of(new Object[] { "logical", "-1", true, false, true }));
 
         assertThat(new PostgresqlCaptureReadiness(this::connected).check(null, LOGIN, BANK))
-                .extracting(problem -> problem.kind()).containsExactly(CaptureProblemKind.UNBOUNDED_LOG_RETENTION,
+                .extracting(CaptureProblem::kind).containsExactly(CaptureProblemKind.UNBOUNDED_LOG_RETENTION,
                         CaptureProblemKind.TABLE_WITHOUT_KEY);
         assertThat(this.parameters).containsExactly("bank", "sgc_capture_bank");
         assertThat(this.released).isTrue();

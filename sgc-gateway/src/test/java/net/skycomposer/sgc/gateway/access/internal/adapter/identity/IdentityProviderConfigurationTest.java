@@ -138,7 +138,7 @@ class IdentityProviderConfigurationTest {
 
     // [utest -> dsn~postgresql-authorizes-keycloak-admits~1]
     @Test
-    void admitsEveryPasswordLoginWithoutAnIdentityProvider() throws Exception {
+    void admitsEveryPasswordLoginWithoutAnIdentityProvider() {
         final IdentityProviderConfiguration configuration = new IdentityProviderConfiguration();
         final var provider = configuration.tokenLoginProvider("keycloak", "", "", "", "sgc-database", "", "",
                 mock(SecretStore.class));

@@ -173,7 +173,7 @@ class PostgresqlStructureCatalogIT {
             assertThat(grants.roles()).containsKey(teller).doesNotContainKey(stranger).doesNotContainKey(writers);
             final SchemaGrants.RoleGrants tellers = grants.roles().get(teller);
             assertThat(tellers.sequences()).containsExactly(this.schema + ".payment_id_seq");
-            assertThat(tellers.tables().get("payment")).isEqualTo(new SchemaGrants.TablePrivileges(
+            assertThat(tellers.tables()).containsEntry("payment", new SchemaGrants.TablePrivileges(
                     java.util.Set.of("id"), java.util.Set.of("id", "amount", "note"), java.util.Set.of("amount"), true,
                     false));
             assertThat(tellers.tables().get("card").select()).contains("id", "iban");
