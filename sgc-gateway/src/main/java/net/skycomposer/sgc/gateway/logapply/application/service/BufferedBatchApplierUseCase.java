@@ -553,10 +553,12 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
     }
 
     private static LogApplier.Member member(final Logged logged, final java.time.Instant started) {
+        final WriteDeadline deadline = new WriteDeadline(logged.transactionId(), logged.deadline());
         return new LogApplier.Member(logged.position(), logged.transactionId(), logged.idempotencyKey(),
-                logged.searchPath(), logged.writes(), new WriteDeadline(logged.transactionId(), logged.deadline())
-                        .passed(started).map(message -> new LogApplier.DeadLetter(DeadLetterNotices.DEADLINE_SQLSTATE,
-                                message)));
+                logged.searchPath(), logged.writes(), deadline.passed(started).map(message -> new LogApplier.DeadLetter(
+                        DeadLetterNotices.DEADLINE_SQLSTATE, message)), logged.deadline().flatMap(last -> deadline
+                                .passedBeforeItsTurn().map(message -> new LogApplier.Expiry(last, new LogApplier
+                                        .DeadLetter(DeadLetterNotices.DEADLINE_SQLSTATE, message)))));
     }
 
     private static final class Tally {

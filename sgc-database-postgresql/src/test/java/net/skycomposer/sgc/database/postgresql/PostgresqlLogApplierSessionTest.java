@@ -189,6 +189,28 @@ class PostgresqlLogApplierSessionTest {
     }
 
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    // [utest -> dsn~buffered-asynchronous-writes~1]
+    @Test
+    void aMemberWhoseDeadlinePassedWhileItsBatchWaitedIsKeptAsADeadLetterWithoutRunningItsWrites() throws Exception {
+        final Write write = new Write("INSERT INTO transfer (id) VALUES ($1)", Arrays.asList("2"));
+        final LogApplier.DeadLetter late = new LogApplier.DeadLetter("57014", "W-SGC-139: late");
+        final Member expired = new Member(2, "tx-2", Optional.empty(), "\"transfers\"", List.of(write),
+                Optional.empty(), Optional.of(new LogApplier.Expiry(java.time.Instant.now().minusSeconds(1), late)));
+        final Member inTime = new Member(3, "tx-3", Optional.empty(), "\"transfers\"", List.of(write),
+                Optional.empty(), Optional.of(new LogApplier.Expiry(java.time.Instant.now().plusSeconds(60), late)));
+
+        final BatchApplied done = this.session.apply(new Batch("transfers", 9, List.of(member(1, "1"), expired,
+                inTime), false));
+
+        assertThat(done.members()).extracting(LogApplier.MemberApplied::outcome).containsExactly(Outcome.APPLIED,
+                Outcome.DEAD_LETTER, Outcome.APPLIED);
+        assertThat(done.members().get(1).sqlState()).contains("57014");
+        assertThat(done.members().get(1).message()).contains("W-SGC-139: late");
+        assertThat(this.executed).as("a savepoint for each member that ran").filteredOn(sql -> sql.equals(
+                "SAVEPOINT sgc_apply_member")).hasSize(2);
+        assertThat(done.position()).isEqualTo(3);
+    }
+
     @Test
     void aTransactionOverTheChangedRowLimitIsRolledBackAndKeptAsADeadLetter() throws Exception {
         final Write write = new Write("UPDATE transfer SET note = $1", Arrays.asList("x"));

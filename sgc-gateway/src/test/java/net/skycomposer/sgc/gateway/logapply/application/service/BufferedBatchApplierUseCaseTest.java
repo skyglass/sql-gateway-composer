@@ -532,4 +532,21 @@ class BufferedBatchApplierUseCaseTest {
         assertThat(this.opened).isEqualTo(2);
         assertThat(this.closed).isEqualTo(2);
     }
+
+    // [utest -> dsn~buffered-asynchronous-writes~1]
+    @Test
+    void givesAWriteInTimeItsDeadlineSoTheDatabaseKeepsItAsADeadLetterIfItsTurnComesLater() {
+        this.lastPositions.put("rewind-bank/transfers", 2L);
+        final java.time.Instant deadline = java.time.Instant.now().plusSeconds(60);
+        this.deadlines.put("tx-1", deadline);
+
+        this.applier.applyAll();
+
+        assertThat(this.batches.getFirst().members()).extracting(LogApplier.Member::expiry).satisfiesExactly(
+                inTime -> assertThat(inTime).hasValueSatisfying(expiry -> {
+                    assertThat(expiry.deadline()).isEqualTo(deadline);
+                    assertThat(expiry.deadLetter().sqlState()).isEqualTo("57014");
+                    assertThat(expiry.deadLetter().message()).startsWith("W-SGC-139").contains("tx-1");
+                }), withoutDeadline -> assertThat(withoutDeadline).isEmpty());
+    }
 }

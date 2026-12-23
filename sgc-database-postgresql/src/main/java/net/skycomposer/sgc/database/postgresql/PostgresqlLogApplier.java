@@ -289,7 +289,8 @@ final class PostgresqlLogApplier implements LogApplier {
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
         private Optional<MemberApplied> applyMember(final Batch batch, final Member member) throws SQLException {
             final String bufferedSchema = batch.schema();
-            final Optional<DeadLetter> deadLetter = member.deadLetter();
+            final Optional<DeadLetter> deadLetter = member.deadLetter().or(() -> member.expiry()
+                    .filter(expiry -> java.time.Instant.now().isAfter(expiry.deadline())).map(Expiry::deadLetter));
             if (deadLetter.isPresent()) {
                 final DeadLetter kept = deadLetter.get();
                 keep(bufferedSchema, member, kept.sqlState(), kept.message());

@@ -49,6 +49,20 @@ public class WriteDeadlineDomainAcceptanceTest {
                 .contains("t-1"));
     }
 
+    // [at -> scn~domain-write-deadline_names-the-dead-letter-of-a-deadline-that-passes-before-its-turn~1]
+    @When("the apply starts at {word} and the write's turn comes after its deadline")
+    public void theTurnComesAfterTheDeadline(final String time) {
+        final WriteDeadline deadline = new WriteDeadline("t-1", this.duration.map(this.accepted::plus));
+        assertThat(deadline.passed(at(time))).as("the decision when the apply starts").isEmpty();
+        this.deadLetter = deadline.passedBeforeItsTurn();
+    }
+
+    @Then("the write is kept at its turn as a dead letter with SQLSTATE {string} and error code {string}")
+    public void theWriteIsKeptAtItsTurn(final String sqlState, final String code) {
+        theWriteIsKeptAsADeadLetter(sqlState, code);
+        assertThat(this.deadLetter).hasValueSatisfying(message -> assertThat(message).contains("waited"));
+    }
+
     private static Instant at(final String time) {
         return LocalTime.parse(time).atDate(DAY.atOffset(ZoneOffset.UTC).toLocalDate()).toInstant(ZoneOffset.UTC);
     }

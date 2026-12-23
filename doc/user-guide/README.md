@@ -658,7 +658,8 @@ nothing waiting, which then starts again from sequence number 1 in a higher epoc
 A write may also carry a deadline, `deadline='5 s'` (`ms`, `s`, or `min`), after the key and the producer. The
 deadline counts from the moment the gateway took the write, as the write log records it; a write whose deadline passed
 before its apply is not applied and becomes a dead letter with SQLSTATE `57014`, which `SHOW GATEWAY OUTCOME` shows
-with `W-SGC-139`. A synchronous write keeps PostgreSQL's own `statement_timeout`.
+with `W-SGC-139`. The database checks the deadline again right before it runs the write, so a write whose batch waited
+past its deadline, for example on a lock, is kept as the same dead letter and never runs late. A synchronous write keeps PostgreSQL's own `statement_timeout`.
 
 The gateway's apply login writes an asynchronous transaction, so the gateway decides at intake whether the client's
 own role may make it, from a snapshot of the schema's grants (ADR-146). The leader reads the grants of every buffered
