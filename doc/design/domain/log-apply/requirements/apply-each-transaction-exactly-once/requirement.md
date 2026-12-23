@@ -6,7 +6,7 @@ Every log transaction must be applied to a target exactly once, including
 after a crash, a lost acknowledgement, or a takeover by another instance.
 
 
-Status: proposed
+Status: draft
 
 Covers:
 - `feat~log-apply~1`
