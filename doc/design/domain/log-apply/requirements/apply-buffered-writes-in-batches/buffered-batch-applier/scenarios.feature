@@ -7,6 +7,7 @@ Feature: buffered-batch-applier
     Given the DBA created role "teller" with a password and its grants on schemas "accounts" and "transfers"
     And the gateway's apply login may write the schema "transfers" of reference "rewind-bank"
 
+  @Slow
   @id:scn~log-apply.buffered-batch-applier-applies-many-transactions-in-one-commit~1
   # Covers: req~apply-buffered-writes-in-batches~2
   # Covers: uc~log-apply.buffered-batch-applier~1
