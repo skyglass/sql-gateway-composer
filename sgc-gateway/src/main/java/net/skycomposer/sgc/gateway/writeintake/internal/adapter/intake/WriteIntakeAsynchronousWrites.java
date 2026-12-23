@@ -35,6 +35,8 @@ import net.skycomposer.sgc.gateway.writeintake.domain.ProducerMark;
 @Component
 class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
     private static final String SYSTEM_ERROR = "58000";
+    /** PostgreSQL's {@code sqlclient_unable_to_establish_sqlconnection}: the object storage does not answer. */
+    private static final String UNREACHABLE = "08001";
     private static final String LIMIT_EXCEEDED = "54000";
 
     /** The time a session waited for its own asynchronous writes, by its outcome {@code applied} or {@code late}. */
@@ -79,6 +81,26 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
         return inTime;
     }
 
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
+    public Optional<Outcome> awaitOutcome(final String reference, final String schema, final long position,
+            final Duration timeout) {
+        final CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome> recorded =
+                this.acceptor.outcomeRecorded(reference, schema, position);
+        try {
+            final net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome outcome = recorded
+                    .get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            return Optional.of(new Outcome(outcome.rowCounts(), outcome.sqlState()));
+        } catch (final TimeoutException | ExecutionException _) {
+            recorded.cancel(false);
+            return Optional.empty();
+        } catch (final InterruptedException _) {
+            recorded.cancel(false);
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+    }
+
     // [impl -> dsn~buffered-asynchronous-writes~1]
     @Override
     public Appended append(final AsynchronousTransaction write) {
@@ -89,18 +111,17 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
         final net.skycomposer.sgc.gateway.writeintake.domain.AsynchronousTransaction transaction =
                 new net.skycomposer.sgc.gateway.writeintake.domain.AsynchronousTransaction(write.reference(),
                         write.schema(), write.writes().stream().map(each -> new net.skycomposer.sgc.gateway.writeintake
-                                .domain.AsynchronousTransaction.Write(each.sql(), each.parameters())).toList(),
+                                .domain.AsynchronousTransaction.Write(each.sql(), each.parameters(), each.decided())).toList(),
                 write.idempotencyKey(), searchPath(write.searchPath().schemas()), write.role(),
                 write.producer().map(producer -> new ProducerMark(producer.name(), producer.epoch(),
                         producer.sequence())),
-                write.deadline().map(this.clock.instant()::plus));
+                write.deadline().map(this.clock.instant()::plus), write.answered(), write.logIdentity());
         final BufferAcceptance accepted;
         try {
             accepted = this.acceptor.accept(transaction).join();
         } catch (final CompletionException | CancellationException failed) {
             final Throwable cause = failed.getCause() == null ? failed : failed.getCause();
-            return Appended.refused(new GatewayAnswer.Refused(cause instanceof IllegalArgumentException ? LIMIT_EXCEEDED
-                    : SYSTEM_ERROR, String.valueOf(cause.getMessage())));
+            return Appended.refused(new GatewayAnswer.Refused(failureState(cause), String.valueOf(cause.getMessage())));
         }
         final Optional<IntakeRefusal> refusal = accepted.refusal();
         if (refusal.isPresent() && refusal.get().check().startsWith("producer-")) {
@@ -108,6 +129,9 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                     + "epoch, or beyond the in-flight limit").tag("reference", write.reference())
                     .tag("schema", write.schema()).tag("reason", refusal.get().check()).register(this.registry)
                     .increment();
+            return Appended.refused(new GatewayAnswer.Refused(refusal.get().sqlState(), refusal.get().message()));
+        }
+        if (refusal.isPresent() && "log-ended".equals(refusal.get().check())) {
             return Appended.refused(new GatewayAnswer.Refused(refusal.get().sqlState(), refusal.get().message()));
         }
         if (refusal.isPresent()) {
@@ -131,6 +155,25 @@ class WriteIntakeAsynchronousWrites implements AsynchronousWrites {
                 .mitigation("Write synchronously (/* sgc: sync */) when the client needs the row count or reads the "
                         + "rows at once.")
                 .toString();
+    }
+
+    /**
+     * @param cause why the write log did not take a transaction
+     * @return its SQLSTATE: a limit, a retryable connection failure while the object storage does not answer, or a
+     *         system error
+     */
+    // [impl -> dsn~buffered-asynchronous-writes~1]
+    static String failureState(final Throwable cause) {
+        if (cause instanceof IllegalArgumentException) {
+            return LIMIT_EXCEEDED;
+        }
+        for (Throwable each = cause; each != null; each = each.getCause()) {
+            if (each instanceof net.skycomposer.sgc.storage.ObjectStorageUnavailableException unavailable
+                    && unavailable.reason() == net.skycomposer.sgc.storage.ObjectStorage.BucketState.UNREACHABLE) {
+                return UNREACHABLE;
+            }
+        }
+        return SYSTEM_ERROR;
     }
 
     private static String searchPath(final List<String> schemas) {

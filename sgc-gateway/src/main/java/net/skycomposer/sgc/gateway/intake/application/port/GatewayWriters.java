@@ -19,4 +19,14 @@ public interface GatewayWriters {
      *         reference cannot be asked
      */
     Optional<Boolean> mayWrite(String reference, String login, RelationName table, Set<String> privileges);
+
+    /**
+     * @param reference the reference the structure change goes to
+     * @param login     the client's own login
+     * @param schema    the exclusive replicable virtual schema
+     * @return whether the login is a member of the schema's owner role; empty when the reference cannot be asked
+     */
+    default Optional<Boolean> mayChangeStructure(final String reference, final String login, final String schema) {
+        return Optional.empty();
+    }
 }

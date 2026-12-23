@@ -33,8 +33,8 @@ class BufferedApplyJobConfigurationTest {
                     // not measured here
                 }, deadLetter -> {
                     // not announced here
-                }, new net.skycomposer.sgc.gateway.logapply.application.service.InMemoryBufferedRegistrations(), 100,
-                1000, DataSize.ofMegabytes(8), java.time.Duration.ofSeconds(5));
+                }, new net.skycomposer.sgc.gateway.logapply.application.service.InMemoryBufferedRegistrations(),
+                java.util.Map::of, 100, 1000, DataSize.ofMegabytes(8), java.time.Duration.ofSeconds(5));
         final LeaderJobRegistrar registrar = mock(LeaderJobRegistrar.class);
         final AtomicReference<LeaderJobSettings> settings = new AtomicReference<>();
         final AtomicReference<LeaderJob> job = new AtomicReference<>();

@@ -80,14 +80,18 @@ class RecordPurgeIT {
         final UUID oldMark = mark(OLD);
         final UUID youngMark = mark(YOUNG);
 
-        purge.purge();
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            jdbc.sql("UPDATE sgc.sgc_gateway_leader_term SET term = 0 WHERE id = 1").update();
+            purge.purge();
 
-        assertThat(publicationExists(oldCompleted)).isFalse();
-        assertThat(publicationExists(oldFailed)).isFalse();
-        assertThat(markExists(oldMark)).isFalse();
-        assertThat(publicationExists(youngCompleted)).isTrue();
-        assertThat(publicationExists(youngFailed)).isTrue();
-        assertThat(markExists(youngMark)).isTrue();
+            assertThat(publicationExists(oldCompleted)).isFalse();
+            assertThat(publicationExists(oldFailed)).isFalse();
+            assertThat(markExists(oldMark)).isFalse();
+            assertThat(publicationExists(youngCompleted)).isTrue();
+            assertThat(publicationExists(youngFailed)).isTrue();
+            assertThat(markExists(youngMark)).isTrue();
+            transaction.setRollbackOnly();
+        });
     }
 
     // [itest -> dsn~old-records-purged-after-their-retention~1]

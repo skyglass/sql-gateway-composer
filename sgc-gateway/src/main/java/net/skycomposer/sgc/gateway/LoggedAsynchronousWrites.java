@@ -66,6 +66,44 @@ public interface LoggedAsynchronousWrites {
      */
     List<LogApplier.TransactionOutcome> outcomes(String reference, String schema);
 
+    /**
+     * Ends the log of a dropped declaration of an exclusive replicable virtual schema on every instance (ADR-154): its
+     * transactions no database applied yet are never applied, its objects stay for the retention, and every later
+     * transaction of its log identity is refused. Ending it again changes nothing more.
+     *
+     * @param reference   the schema's reference
+     * @param schema      the schema
+     * @param logIdentity the log identity of the dropped declaration
+     * @return completes once the instance group committed the end; without a write log there is nothing to end
+     */
+    default java.util.concurrent.CompletableFuture<Void> end(final String reference, final String schema,
+            final String logIdentity) {
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Reads the committed transactions after a position from object storage, each batch checked against the SHA-256
+     * its commit entry recorded, as every database but an exclusive schema's reference reads them (ADR-154).
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the position after which to read
+     * @param limit     how many transactions to read at most
+     * @return the committed transactions after the position, in log order, up to a halt of the schema's log
+     */
+    default List<Logged> afterFromStorage(final String reference, final String schema, final long position,
+            final int limit) {
+        return after(reference, schema, position, limit);
+    }
+
+    /**
+     * @return a message with its error code for each schema's log that halted at a missing or changed batch object,
+     *         which the gateway's readiness names
+     */
+    default List<String> halts() {
+        return List.of();
+    }
+
     /** How many transactions' outcomes the instance group keeps. */
     int KEPT_OUTCOMES = 100_000;
 
@@ -93,9 +131,26 @@ public interface LoggedAsynchronousWrites {
      * @param searchPath     the session's {@code search_path} at intake
      * @param writes         its writes, in order
      * @param deadline       the moment after which it must not be applied; empty for none
+     * @param answered       whether its client waits for its outcome, which then answers a failure
      */
     record Logged(long position, String transactionId, Optional<String> idempotencyKey, String searchPath,
-            List<LogApplier.Write> writes, Optional<java.time.Instant> deadline) {
+            List<LogApplier.Write> writes, Optional<java.time.Instant> deadline, boolean answered) {
+        /**
+         * A transaction whose client does not wait for its outcome.
+         *
+         * @param position       its position in its schema's log
+         * @param transactionId  its ID
+         * @param idempotencyKey the client's key, empty for none
+         * @param searchPath     the session's {@code search_path} at intake
+         * @param writes         its writes, in order
+         * @param deadline       the moment after which it must not be applied; empty for none
+         */
+        public Logged(final long position, final String transactionId, final Optional<String> idempotencyKey,
+                final String searchPath, final List<LogApplier.Write> writes,
+                final Optional<java.time.Instant> deadline) {
+            this(position, transactionId, idempotencyKey, searchPath, writes, deadline, false);
+        }
+
         /**
          * A transaction without a deadline.
          *

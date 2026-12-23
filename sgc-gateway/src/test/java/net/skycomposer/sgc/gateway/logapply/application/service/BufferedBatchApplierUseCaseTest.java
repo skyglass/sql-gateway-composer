@@ -28,6 +28,8 @@ class BufferedBatchApplierUseCaseTest {
     private Optional<LogApplier.Stop> stopAtSecondBatch = Optional.empty();
     private final List<String> unreachable = new ArrayList<>();
     private final List<LogApplier.TransactionOutcome> kept = new ArrayList<>();
+    private final List<LogApplier.Member> followed = new ArrayList<>();
+    private final java.util.Set<String> answered = new java.util.HashSet<>();
     private final Map<String, Long> groupApplied = new HashMap<>();
     private final List<List<Long>> carried = new ArrayList<>();
     private boolean reportsLost;
@@ -55,7 +57,7 @@ class BufferedBatchApplierUseCaseTest {
             for (long next = position + 1; next <= last && logged.size() < limit; ++next) {
                 logged.add(new Logged(next, "tx-" + next, Optional.empty(), "\"" + schema + "\"",
                         List.of(new LogApplier.Write("INSERT INTO t VALUES ($1)", List.of(String.valueOf(next)))),
-                        Optional.ofNullable(deadlines.get("tx-" + next))));
+                        Optional.ofNullable(deadlines.get("tx-" + next)), answered.contains("tx-" + next)));
             }
             return logged;
         }
@@ -115,7 +117,12 @@ class BufferedBatchApplierUseCaseTest {
                 final long last = batch.members().getLast().position();
                 applied.put(reference + "/" + batch.schema(), last);
                 batch.members().forEach(member -> kept.add(new LogApplier.TransactionOutcome(member.position(),
-                        member.transactionId(), member.idempotencyKey(), List.of(1L), Optional.empty())));
+                        member.transactionId(), member.idempotencyKey(),
+                        refusedAt.contains(member.transactionId()) ? List.of() : List.of(1L),
+                        refusedAt.contains(member.transactionId()) ? Optional.of("23505") : Optional.empty())));
+                if (!reference.equals("rewind-bank")) {
+                    followed.addAll(batch.members());
+                }
                 return new BatchApplied(members, Optional.empty(), last, Duration.ofMillis(1));
             }
 
@@ -292,10 +299,11 @@ class BufferedBatchApplierUseCaseTest {
     @Test
     void asksWhetherTheRegisteredSchemasAreUsableOncePerIntervalAtMost() {
         final long[] now = { 0 };
-        final BufferedBatchApplierUseCase throttled = new BufferedBatchApplierUseCase(this.log, reference -> Optional
-                .of(session(reference)), () -> 7, new BufferedApplyBatch.Limits(2, 100, 1_000_000),
-                (reference, schema, done, duration) -> ++this.metered, this.announced::add, this.registrations,
-                Duration.ofSeconds(5), () -> now[0]);
+        final BufferedBatchApplierUseCase throttled = new BufferedBatchApplierUseCase(
+                new BufferedBatchApplierUseCase.Sources(this.log, reference -> Optional.of(session(reference)),
+                        (reference, schema, done, duration) -> ++this.metered, this.announced::add,
+                        this.registrations, Map::of),
+                () -> 7, new BufferedApplyBatch.Limits(2, 100, 1_000_000), Duration.ofSeconds(5), () -> now[0]);
         this.registrations.register("rewind-bank", "card_feed");
         final int[] asked = { 0 };
         this.whenAsked = () -> ++asked[0];
@@ -322,5 +330,129 @@ class BufferedBatchApplierUseCaseTest {
 
         assertThat(run.fenced()).isTrue();
         assertThat(this.registrations.ended()).isEmpty();
+    }
+    private BufferedBatchApplierUseCase exclusiveApplier() {
+        return new BufferedBatchApplierUseCase(new BufferedBatchApplierUseCase.Sources(this.log, reference -> {
+            if (this.unreachable.contains(reference)) {
+                throw new ProviderException("08001", "connection refused", null);
+            }
+            return Optional.of(session(reference));
+        }, (reference, schema, done, duration) -> ++this.metered, this.announced::add, this.registrations,
+                () -> Map.of("bank", List.of("rewind-bank", "rewind-bank-copy"))), () -> 7,
+                new BufferedApplyBatch.Limits(2, 100, 1_000_000), Duration.ZERO, System::nanoTime);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void appliesTheLogOfAnExclusiveSchemaToEachOfItsDatabasesAndReportsOnceAllReachedIt() {
+        this.lastPositions.put("rewind-bank/bank", 4L);
+
+        final BufferedBatchApplierUseCase.Run run = exclusiveApplier().applyAll();
+
+        assertThat(this.applied).containsEntry("rewind-bank/bank", 4L).containsEntry("rewind-bank-copy/bank", 4L);
+        assertThat(run.applied()).isEqualTo(8);
+        assertThat(this.reported).containsExactly("rewind-bank/bank@4");
+        assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L, 4L);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void keepsTheLogForADatabaseThatWasDownAndStillAnswersFromTheReference() {
+        this.lastPositions.put("rewind-bank/bank", 3L);
+        this.unreachable.add("rewind-bank-copy");
+        final BufferedBatchApplierUseCase exclusive = exclusiveApplier();
+
+        final BufferedBatchApplierUseCase.Run down = exclusive.applyAll();
+
+        assertThat(down.failedReferences()).containsExactly("rewind-bank-copy");
+        assertThat(this.reported).containsExactly("rewind-bank/bank@0");
+        assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L);
+
+        this.unreachable.clear();
+        exclusive.applyAll();
+
+        assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 3L);
+        assertThat(this.reported).last().isEqualTo("rewind-bank/bank@3");
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void reportsTheLowestPositionOfTheDatabasesOfAnExclusiveSchema() {
+        this.lastPositions.put("rewind-bank/bank", 4L);
+        this.applied.put("rewind-bank/bank", 4L);
+        for (long position = 1; position <= 4; ++position) {
+            this.kept.add(new LogApplier.TransactionOutcome(position, "tx-" + position, Optional.empty(), List.of(1L),
+                    Optional.empty()));
+        }
+        this.stopAtSecondBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.CONFLICT, 3, "40P01: deadlock"));
+
+        exclusiveApplier().applyAll();
+
+        assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 2L);
+        assertThat(this.reported).containsExactly("rewind-bank/bank@2");
+    }
+
+    @Test
+    void appliesALogOfAnotherReferenceOnlyToThatReference() {
+        assertThat(BufferedBatchApplierUseCase.databasesOf(new LoggedAsynchronousWrites.SchemaLog("branch", "bank", 1),
+                Map.of("bank", List.of("rewind-bank", "rewind-bank-copy")))).containsExactly("branch");
+        assertThat(BufferedBatchApplierUseCase.databasesOf(new LoggedAsynchronousWrites.SchemaLog("rewind-bank",
+                "bank", 1), Map.of("bank", List.of("rewind-bank", "rewind-bank-copy"))))
+                .containsExactly("rewind-bank", "rewind-bank-copy");
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerRepeatsTheReferencesDecisionWhateverTheDeadlineAndAnnouncesNoDeadLetter() {
+        this.lastPositions.put("rewind-bank/bank", 3L);
+        this.refusedAt.add("tx-2");
+        this.deadlines.put("tx-3", java.time.Instant.now().plusSeconds(60));
+
+        final BufferedBatchApplierUseCase.Run run = exclusiveApplier().applyAll();
+
+        assertThat(this.followed).extracting(LogApplier.Member::position).containsExactly(1L, 2L, 3L);
+        assertThat(this.followed).extracting(member -> member.deadLetter().map(LogApplier.DeadLetter::sqlState))
+                .containsExactly(Optional.empty(), Optional.of("23505"), Optional.empty());
+        assertThat(this.announced).extracting(BufferedDeadLetter::reference).containsExactly("rewind-bank");
+        assertThat(run.deadLetters()).isOne();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerWaitsForTheReferenceWhileItsOutcomesAreNotKnown() {
+        this.lastPositions.put("rewind-bank/bank", 2L);
+        this.unreachable.add("rewind-bank");
+
+        exclusiveApplier().applyAll();
+
+        assertThat(this.followed).isEmpty();
+        assertThat(this.applied).doesNotContainKey("rewind-bank-copy/bank");
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aDiscardedTransactionWhoseClientWaitedForItsOutcomeIsNoDeadLetter() {
+        this.lastPositions.put("rewind-bank/transfers", 2L);
+        this.refusedAt.add("tx-1");
+        this.refusedAt.add("tx-2");
+        this.answered.add("tx-1");
+
+        final BufferedBatchApplierUseCase.Run run = this.applier.applyAll();
+
+        assertThat(this.announced).extracting(BufferedDeadLetter::transactionId).containsExactly("tx-2");
+        assertThat(run.deadLetters()).isOne();
+    }
+
+    @Test
+    void appliesTheTransactionsUpToTheFirstWhoseOutcomeIsNotKnown() {
+        final List<LoggedAsynchronousWrites.Logged> logged = List.of(
+                new LoggedAsynchronousWrites.Logged(1, "tx-1", Optional.empty(), "bank", List.of()),
+                new LoggedAsynchronousWrites.Logged(2, "tx-2", Optional.empty(), "bank", List.of()),
+                new LoggedAsynchronousWrites.Logged(3, "tx-3", Optional.empty(), "bank", List.of()));
+        final Map<Long, LogApplier.TransactionOutcome> decided = Map.of(1L, new LogApplier.TransactionOutcome(1, "tx-1",
+                Optional.empty(), List.of(1L), Optional.empty()), 3L, new LogApplier.TransactionOutcome(3, "tx-3",
+                        Optional.empty(), List.of(1L), Optional.empty()));
+        assertThat(BufferedBatchApplierUseCase.decidedPrefix(logged, decided))
+                .extracting(LoggedAsynchronousWrites.Logged::position).containsExactly(1L);
     }
 }

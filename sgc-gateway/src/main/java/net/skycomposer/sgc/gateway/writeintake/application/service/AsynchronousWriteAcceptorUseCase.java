@@ -3,6 +3,8 @@ package net.skycomposer.sgc.gateway.writeintake.application.service;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
+import net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -68,6 +70,17 @@ public class AsynchronousWriteAcceptorUseCase {
      */
     public CompletableFuture<Void> appliedUpTo(final String reference, final String schema, final long position) {
         return this.log.appliedUpTo(reference, schema, position);
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  a transaction's position
+     * @return completes with what the apply recorded of the transaction; a caller that stops waiting cancels it
+     */
+    public CompletableFuture<RecordedOutcome> outcomeRecorded(final String reference, final String schema,
+            final long position) {
+        return this.log.outcomeRecorded(reference, schema, position);
     }
 
     /**

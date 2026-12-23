@@ -78,8 +78,8 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
     private static final String DECLARE_EXCLUSIVE = """
             WITH declared AS (
                 INSERT INTO sgc.sgc_gateway_schema
-                    (schema_name, mode, reference, declared_by, declared_at, structure_version)
-                VALUES (:schema, 'EXCLUSIVE_REPLICABLE', :reference, :declaredBy, now(), 0)
+                    (schema_name, mode, reference, declared_by, declared_at, structure_version, log_identity)
+                VALUES (:schema, 'EXCLUSIVE_REPLICABLE', :reference, :declaredBy, now(), 0, gen_random_uuid()::text)
                 ON CONFLICT (schema_name) DO NOTHING
                 RETURNING schema_name
             ), databases AS (
@@ -127,10 +127,9 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
     }
 
     private Map<String, SchemaConfiguration> readAll() {
-        return this.jdbc.sql("SELECT schema_name, mode, reference FROM sgc.sgc_gateway_schema "
+        return this.jdbc.sql("SELECT schema_name, mode, reference, log_identity FROM sgc.sgc_gateway_schema "
                 + "WHERE mode <> 'PASS_THROUGH'")
-                .query((row, number) -> new SchemaConfiguration(row.getString(SCHEMA_NAME),
-                        SchemaMode.valueOf(row.getString(MODE)), row.getString(REFERENCE)))
+                .query((row, number) -> configuration(row))
                 .list().stream().collect(Collectors.toMap(SchemaConfiguration::schema, Function.identity()));
     }
 
@@ -192,10 +191,10 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
                     databases.computeIfAbsent(row.getString(SCHEMA_NAME), schema -> new LinkedHashMap<>())
                             .put(row.getString("database"), DatabaseState.valueOf(row.getString("state")));
                 });
-        return this.jdbc.sql("SELECT schema_name, mode, reference, declared_by, declared_at FROM sgc.sgc_gateway_schema "
+        return this.jdbc.sql("SELECT schema_name, mode, reference, log_identity, declared_by, declared_at "
+                + "FROM sgc.sgc_gateway_schema "
                 + "ORDER BY schema_name")
-                .query((row, number) -> new SchemaDeclaration(new SchemaConfiguration(row.getString(SCHEMA_NAME),
-                        SchemaMode.valueOf(row.getString(MODE)), row.getString(REFERENCE)),
+                .query((row, number) -> new SchemaDeclaration(configuration(row),
                         row.getString("declared_by"), row.getTimestamp("declared_at").toInstant(),
                         databases.getOrDefault(row.getString(SCHEMA_NAME), Map.of())))
                 .list();
@@ -230,5 +229,10 @@ class JdbcSchemaConfigurations implements SchemaConfigurations, BufferedRegistra
         this.jdbc.sql("UPDATE sgc.sgc_gateway_schema_database SET state = :state, changed_at = now() "
                 + "WHERE schema_name = :schema AND database = :database")
                 .param("state", state.name()).param(SCHEMA, schema).param("database", database).update();
+    }
+
+    private static SchemaConfiguration configuration(final java.sql.ResultSet row) throws java.sql.SQLException {
+        return new SchemaConfiguration(row.getString(SCHEMA_NAME), SchemaMode.valueOf(row.getString(MODE)),
+                row.getString(REFERENCE), java.util.Optional.ofNullable(row.getString("log_identity")));
     }
 }

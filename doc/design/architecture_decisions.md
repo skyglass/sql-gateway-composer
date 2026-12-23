@@ -2987,6 +2987,9 @@ gateway's `replication` module, on the storage port of ADR-155 (maintainer, 2026
 * **PostgreSQL adapters of both formats** read the entries and apply them to a PostgreSQL database, each with its
   processed position in the same transaction (ADR-118) and the checksum verified (ADR-80). They form the module
   `sgc-database-postgresql-transaction-logs`, part of the PostgreSQL provider's distribution and kept as a separate Maven module for now.
+  In OS-1 the proprietary format's adapter is the PostgreSQL provider's log applier in `sgc-database-postgresql`, which
+  applies a buffered schema's write log too (GH-108, maintainer, 2026-12-23: "confirm all"); the module is created with
+  the Iceberg format's adapter (`keep-the-transaction-log-in-iceberg-format`).
 
 The write log of a buffered schema (ADR-149) uses the same proprietary format and writer.
 
@@ -3193,6 +3196,12 @@ The PostgreSQL provider rewrites through the token stream of its intake grammar 
 `pg_catalog` on its lists; any other function is refused (`E-PG-20`). A session value takes the client's own login and
 schema; the session's `TimeZone`, `DateStyle`, and `IntervalStyle` are tracked by the session relay. A refusal is
 counted as `sgc.intake.refused{check=<rule>}` and logged with the gateway's version (GH-106).
+
+The intake draws each number and UUID once and keeps it in the transaction log with the write. The instance group
+gives each transaction its acceptance time when it commits the transaction: the proposing instance's clock, raised to
+just after the previous transaction's time, so the times grow in the log's order and every database gets the same
+value. A sequence value is refused until sequences are allocated through the log
+(`detect-hidden-non-determinism`; maintainer, 2026-12-22, GH-108).
 
 Status: draft
 

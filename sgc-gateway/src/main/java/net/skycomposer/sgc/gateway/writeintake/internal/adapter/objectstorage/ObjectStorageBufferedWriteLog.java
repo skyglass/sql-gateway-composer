@@ -146,6 +146,12 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
         return this.positions.outcome(reference, schema, position);
     }
 
+    @Override
+    public CompletableFuture<RecordedOutcome> outcomeRecorded(final String reference, final String schema,
+            final long position) {
+        return this.positions.outcomeRecorded(reference, schema, position);
+    }
+
     // [impl -> dsn~buffered-asynchronous-writes~1]
     @Override
     public CompletableFuture<BufferAcceptance> append(final AsynchronousTransaction transaction) {
@@ -214,7 +220,12 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
         } while (!created(batch.objectKey(), content));
         final String objectKey = batch.objectKey();
         final CompletableFuture<List<BufferAcceptance>> acceptances = this.positions.awaiting(objectKey);
-        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, batch.metadata())
+        // the instance group raises the time to just after its last acceptance time, so it never goes backwards
+        final Instant now = Instant.now();
+        final IntakeBatch proposed = new IntakeBatch(objectKey, transactions,
+                now.getEpochSecond() * 1_000_000L + now.getNano() / 1_000);
+        final IntakeBatch uploaded = batch;
+        this.group.propose(BufferedWriteLogPositions.KIND, objectKey, proposed.metadata(IntakeBatch.sha256(content)))
                 .thenCompose(index -> acceptances)
                 .orTimeout(this.settings.requestTimeout().toMillis() * 2, TimeUnit.MILLISECONDS)
                 .whenComplete((accepted, failure) -> {
@@ -222,6 +233,7 @@ public final class ObjectStorageBufferedWriteLog implements BufferedWriteLog, Au
                         this.positions.forget(objectKey);
                         fail(pendings, failure);
                     } else {
+                        this.positions.uploaded().put(uploaded);
                         for (int ordinal = 0; ordinal < pendings.size(); ++ordinal) {
                             pendings.get(ordinal).answer().complete(accepted.get(ordinal));
                         }

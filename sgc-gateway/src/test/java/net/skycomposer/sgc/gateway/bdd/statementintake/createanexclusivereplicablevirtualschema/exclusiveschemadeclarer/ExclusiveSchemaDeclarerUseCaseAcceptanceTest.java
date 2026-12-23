@@ -212,10 +212,34 @@ public class ExclusiveSchemaDeclarerUseCaseAcceptanceTest {
         runs.forEach(run -> this.together.add(run.join()));
     }
 
-    // [at -> scn~statement-intake.exclusive-schema-declarer-refuses-writes-until-the-log-is-written~1]
+    // [at -> scn~statement-intake.exclusive-schema-declarer-routes-statements-into-a-declared-schema~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-runs-a-structure-change-as-the-owner-role~1]
     @When("{word} runs {string} through the gateway")
     public void runsThroughTheGateway(final String who, final String sql) {
         this.answer = run(who, false, sql);
+    }
+
+    /** @return the refusal of the last statement run through the gateway; {@code null} when it was answered */
+    public SQLException refusal() {
+        return this.answer.error;
+    }
+
+    @Then("the structure change is answered, and table {string} exists on {string} and {string}")
+    public void theStructureChangeIsAnswered(final String table, final String reference, final String subscriber) {
+        assertThat((Throwable) this.answer.error).isNull();
+        final String[] name = table.split("\\.");
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                .pollInterval(java.time.Duration.ofMillis(100)).untilAsserted(() -> {
+                    for (final String database : List.of(reference, subscriber)) {
+                        try (Connection dba = SharedTestDatabase.asDba(databaseOf(database));
+                                Statement statement = dba.createStatement();
+                                ResultSet found = statement.executeQuery("SELECT count(*) FROM pg_catalog.pg_tables"
+                                        + " WHERE schemaname = '" + name[0] + "' AND tablename = '" + name[1] + "'")) {
+                            assertThat(found.next()).isTrue();
+                            assertThat(found.getInt(1)).as(database).isEqualTo(1);
+                        }
+                    }
+                });
     }
 
     // [at -> scn~statement-intake.exclusive-schema-declarer-marks-a-database-deviating-when-another-login-may-write~1]

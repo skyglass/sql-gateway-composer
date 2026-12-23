@@ -67,6 +67,10 @@ class ObjectStorageBufferedWriteLogTest {
                 for (final BufferedWriteLogPositions peer : this.peers) {
                     if (BufferedWriteLogPositions.REMOVED_KIND.equals(kind)) {
                         peer.removed(IntakeBatch.read(metadata, IntakeBatch::readText));
+                    } else if (BufferedWriteLogPositions.HALT_KIND.equals(kind)) {
+                        new BufferedWriteLogHalts(peer).apply(committed, metadata);
+                    } else if (BufferedWriteLogPositions.ENDED_KIND.equals(kind)) {
+                        new BufferedWriteLogEnds(peer).apply(committed, metadata);
                     } else {
                         (BufferedWriteLogPositions.APPLIED_KIND.equals(kind) ? new BufferedWriteAppliedPositions(peer)
                                 : peer).apply(committed, metadata);
@@ -131,6 +135,24 @@ class ObjectStorageBufferedWriteLogTest {
                     .containsExactlyElementsOf(answers.stream().map(answer -> answer.join().transactionId()).toList());
             assertThat(positions.lastPosition("rewind-bank", "transfers")).isEqualTo(5);
         }
+    }
+
+    // [utest -> dsn~buffered-asynchronous-writes~1]
+    @Test
+    void closingWritesThePendingBatchAtOnceWithoutWaitingForTheFlushInterval(@TempDir final Path bucket) {
+        final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final OneProcessGroup group = new OneProcessGroup("gw-1", List.of(positions), new AtomicLong());
+        final CompletableFuture<BufferAcceptance> pending;
+        final long started = System.nanoTime();
+        try (ObjectStorageBufferedWriteLog log = log(storage, group, positions, Duration.ofHours(1), 1_000_000)) {
+            pending = log.append(transaction("transfers", null));
+            assertThat(pending).isNotDone();
+        }
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        assertThat(pending).isCompleted();
+        assertThat(storage.list("intake/")).hasSize(1);
     }
 
     @Test

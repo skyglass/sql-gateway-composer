@@ -28,10 +28,13 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  * @param chosen      the write mode the transaction's first write chose
  * @param held        the asynchronous writes the open transaction holds
  * @param failed      whether the gateway refused a statement of the open transaction
+ * @param wroteDirectly whether the transaction block wrote a schema straight to its database, which a write held for a
+ *                      schema's transaction log cannot commit with
  */
 @ValueObject
 public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteMode> localMode,
-        Optional<String> localKey, Optional<WriteMode> chosen, Optional<HeldWrites> held, boolean failed) {
+        Optional<String> localKey, Optional<WriteMode> chosen, Optional<HeldWrites> held, boolean failed,
+        boolean wroteDirectly) {
     /** PostgreSQL's {@code invalid_transaction_state}. */
     public static final String INVALID_TRANSACTION_STATE = "25000";
     /** PostgreSQL's {@code in_failed_sql_transaction}. */
@@ -105,14 +108,25 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
     /**
      * One asynchronous write of a transaction.
      *
-     * @param sql        the statement as the client sent it
+     * @param sql        the statement as the client sent it, or as the gateway pinned it
      * @param parameters the text values of its bound parameters, {@code null} for SQL {@code NULL}
+     * @param decided    the parameters the gateway decided, by their index from 0, with what fills them (ADR-214)
      */
-    public record HeldWrite(String sql, List<String> parameters) {
+    public record HeldWrite(String sql, List<String> parameters,
+            java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided) {
         /** Copies the parameters, which may be {@code null}. */
         public HeldWrite {
             Objects.requireNonNull(sql, "sql");
             parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
+            decided = Collections.unmodifiableSortedMap(new java.util.TreeMap<>(decided));
+        }
+
+        /**
+         * @param sql        the statement as the client sent it
+         * @param parameters the text values of its bound parameters, {@code null} for SQL {@code NULL}
+         */
+        public HeldWrite(final String sql, final List<String> parameters) {
+            this(sql, parameters, new java.util.TreeMap<>());
         }
     }
 
@@ -147,7 +161,7 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
     /** @return the state of a new session: no transaction, no setting */
     public static ClientTransaction none() {
         return new ClientTransaction(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty(), false);
+                Optional.empty(), false, false);
     }
 
     /**
@@ -241,13 +255,14 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
 
     /** @return the transaction refused: it ignores its statements until it ends */
     public ClientTransaction fail() {
-        return new ClientTransaction(this.sessionMode, this.localMode, this.localKey, this.chosen, this.held, true);
+        return new ClientTransaction(this.sessionMode, this.localMode, this.localKey, this.chosen, this.held, true,
+                this.wroteDirectly);
     }
 
     /** @return the session after its transaction ended: only the session's own setting stays */
     public ClientTransaction ended() {
         return new ClientTransaction(this.sessionMode, Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty(), false);
+                Optional.empty(), false, false);
     }
 
     /**
@@ -263,7 +278,7 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
         if ("idempotency_key".equals(setting.name())) {
             final Optional<String> key = setting.value().filter(value -> !value.isBlank());
             return new Step(new ClientTransaction(this.sessionMode, this.localMode, key, this.chosen, this.held,
-                    this.failed), Optional.empty());
+                    this.failed, this.wroteDirectly), Optional.empty());
         }
         final Optional<WriteMode> mode;
         final Optional<String> written = setting.value();
@@ -279,8 +294,10 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
             mode = Optional.of("async".equals(value) ? WriteMode.ASYNCHRONOUS : WriteMode.SYNCHRONOUS);
         }
         return new Step(setting.local()
-                ? new ClientTransaction(this.sessionMode, mode, this.localKey, this.chosen, this.held, this.failed)
-                : new ClientTransaction(mode, this.localMode, this.localKey, this.chosen, this.held, this.failed),
+                ? new ClientTransaction(this.sessionMode, mode, this.localKey, this.chosen, this.held, this.failed,
+                        this.wroteDirectly)
+                : new ClientTransaction(mode, this.localMode, this.localKey, this.chosen, this.held, this.failed,
+                        this.wroteDirectly),
                 Optional.empty());
     }
 
@@ -309,7 +326,7 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
     public Step choose(final WriteMode mode) {
         if (this.chosen.isEmpty()) {
             return new Step(new ClientTransaction(this.sessionMode, this.localMode, this.localKey, Optional.of(mode),
-                    this.held, this.failed), Optional.empty());
+                    this.held, this.failed, this.wroteDirectly), Optional.empty());
         }
         if (this.chosen.get() == mode) {
             return new Step(this, Optional.empty());
@@ -347,9 +364,15 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
             final Optional<String> key, final Optional<WriteModeMarker> marker, final HeldWrite write) {
         final Optional<WriteModeMarker.Producer> producer = marker.flatMap(WriteModeMarker::producer);
         final Optional<java.time.Duration> deadline = marker.flatMap(WriteModeMarker::deadline);
+        if (this.held.isEmpty() && this.wroteDirectly) {
+            return new Step(fail(), Optional.of(mixed(schema)));
+        }
         if (this.held.isEmpty()) {
             return new Step(holding(new HeldWrites(reference, schema, searchPath, key, List.of(write), producer,
                     deadline)), Optional.empty());
+        }
+        if (this.wroteDirectly) {
+            return new Step(fail(), Optional.of(mixed(schema)));
         }
         final HeldWrites writes = this.held.get();
         if (!writes.reference().equals(reference) || !writes.schema().equals(schema)) {
@@ -363,6 +386,28 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
         return new Step(holding(new HeldWrites(reference, schema, writes.searchPath(),
                 writes.idempotencyKey().or(() -> key), more, writes.producer().or(() -> producer),
                 writes.deadline().or(() -> deadline))), Optional.empty());
+    }
+
+    /**
+     * A write the transaction sends straight to its database: refused once the transaction holds writes for a
+     * schema's transaction log, since the two cannot commit at once (ADR-154).
+     *
+     * @return the transaction that wrote directly, or the refusal of the write
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    public Step writesDirectly() {
+        if (this.held.isPresent()) {
+            return new Step(fail(), Optional.of(mixed(this.held.get().schema())));
+        }
+        return new Step(new ClientTransaction(this.sessionMode, this.localMode, this.localKey, this.chosen, this.held,
+                this.failed, true), Optional.empty());
+    }
+
+    private static Refusal mixed(final String schema) {
+        return new Refusal(NOT_SUPPORTED, ErrorMessage.error("E-SGC-174")
+                .message("The transaction writes the schema {{schema}} through its transaction log and another schema "
+                        + "directly, which cannot commit at once.", schema)
+                .mitigation("Write the schema {{schema}} in a transaction of its own.", schema).toString());
     }
 
     /**
@@ -385,7 +430,7 @@ public record ClientTransaction(Optional<WriteMode> sessionMode, Optional<WriteM
 
     private ClientTransaction holding(final HeldWrites writes) {
         return new ClientTransaction(this.sessionMode, this.localMode, this.localKey, this.chosen, Optional.of(writes),
-                this.failed);
+                this.failed, this.wroteDirectly);
     }
 
     private static String name(final WriteMode mode) {

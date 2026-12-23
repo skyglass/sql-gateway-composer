@@ -10,8 +10,12 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 import org.jmolecules.ddd.annotation.ValueObject;
+
+import net.skycomposer.sgc.database.spi.SlotKind;
 
 /**
  * What intake takes of one asynchronous transaction of a buffered schema (ADR-149): its writes with their bound
@@ -26,11 +30,53 @@ import org.jmolecules.ddd.annotation.ValueObject;
  * @param role           the session's role at intake, for the audit and the digest; the apply login acts for no one
  * @param producer       the producer that names it in its sequence ({@code dom~producer-sessions~1}); empty for none
  * @param deadline       the moment after which it must not be applied ({@code dom~write-deadline~1}); empty for none
+ * @param answered       whether its client waits for its outcome, which then answers a failure, so the apply keeps no
+ *                       dead letter of it
+ * @param logIdentity    the log identity of its exclusive replicable virtual schema's declaration, which a dropped
+ *                       declaration's log refuses (ADR-154); empty for a buffered schema
  */
 @ValueObject
 public record AsynchronousTransaction(String reference, String schema, List<Write> writes,
         Optional<String> idempotencyKey, String searchPath, String role, Optional<ProducerMark> producer,
-        Optional<java.time.Instant> deadline) {
+        Optional<java.time.Instant> deadline, boolean answered, Optional<String> logIdentity) {
+
+    /**
+     * A transaction of a schema without a log identity.
+     *
+     * @param reference      the reference its schema belongs to
+     * @param schema         the buffered schema it writes
+     * @param writes         its writes, in order, at least one
+     * @param idempotencyKey the client's idempotency key; empty for none
+     * @param searchPath     the session's {@code search_path} at intake
+     * @param role           the session's role at intake
+     * @param producer       the producer that names it in its sequence; empty for none
+     * @param deadline       the moment after which it must not be applied; empty for none
+     * @param answered       whether its client waits for its outcome
+     */
+    public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+            final Optional<String> idempotencyKey, final String searchPath, final String role,
+            final Optional<ProducerMark> producer, final Optional<java.time.Instant> deadline, final boolean answered) {
+        this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, answered,
+                Optional.empty());
+    }
+
+    /**
+     * A transaction whose client does not wait for its outcome.
+     *
+     * @param reference      the reference its schema belongs to
+     * @param schema         the buffered schema it writes
+     * @param writes         its writes, in order, at least one
+     * @param idempotencyKey the client's idempotency key; empty for none
+     * @param searchPath     the session's {@code search_path} at intake
+     * @param role           the session's role at intake
+     * @param producer       the producer that names it in its sequence; empty for none
+     * @param deadline       the moment after which it must not be applied; empty for none
+     */
+    public AsynchronousTransaction(final String reference, final String schema, final List<Write> writes,
+            final Optional<String> idempotencyKey, final String searchPath, final String role,
+            final Optional<ProducerMark> producer, final Optional<java.time.Instant> deadline) {
+        this(reference, schema, writes, idempotencyKey, searchPath, role, producer, deadline, false);
+    }
 
     /**
      * A transaction without a producer and a deadline.
@@ -56,6 +102,7 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
         Objects.requireNonNull(idempotencyKey, "idempotencyKey must not be null");
         Objects.requireNonNull(searchPath, "searchPath must not be null");
         Objects.requireNonNull(role, "role must not be null");
+        Objects.requireNonNull(logIdentity, "logIdentity must not be null");
         writes = List.copyOf(writes);
         if (writes.isEmpty()) {
             throw new IllegalArgumentException("An asynchronous transaction holds at least one write.");
@@ -79,14 +126,26 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
         for (final Write write : this.writes) {
             field(sha256, write.sql());
             sha256.update(ByteBuffer.allocate(4).putInt(write.parameters().size()).array());
-            for (final String parameter : write.parameters()) {
-                sha256.update((byte) (parameter == null ? 0 : 1));
-                if (parameter != null) {
-                    field(sha256, parameter);
-                }
+            for (int index = 0; index < write.parameters().size(); ++index) {
+                parameter(sha256, write, index);
             }
         }
         return HexFormat.of().formatHex(sha256.digest());
+    }
+
+    private static void parameter(final MessageDigest sha256, final Write write, final int index) {
+        final String parameter = write.parameters().get(index);
+        final SlotKind decided = write.decided().get(index);
+        if (decided != null) {
+            // a value the gateway decides differs on a resend, which is still the same transaction
+            sha256.update((byte) 2);
+            field(sha256, decided.name());
+        } else {
+            sha256.update((byte) (parameter == null ? 0 : 1));
+            if (parameter != null) {
+                field(sha256, parameter);
+            }
+        }
     }
 
     private static void field(final MessageDigest sha256, final String text) {
@@ -103,14 +162,28 @@ public record AsynchronousTransaction(String reference, String schema, List<Writ
     /**
      * One write of the transaction.
      *
-     * @param sql        the statement as the client sent it
+     * @param sql        the statement as the client sent it, or as the gateway pinned it
      * @param parameters the text values of its bound parameters, in marker order, {@code null} for SQL {@code NULL}
+     * @param decided    the parameters the gateway decided, by their index from 0, with what fills them: a drawn value
+     *                   is in its parameter, and the acceptance time fills its parameter when the log is read (ADR-214)
      */
-    public record Write(String sql, List<String> parameters) {
+    public record Write(String sql, List<String> parameters, SortedMap<Integer, SlotKind> decided) {
         /** Validates the write and copies its parameters, which may be {@code null}. */
         public Write {
             Objects.requireNonNull(sql, "sql must not be null");
             parameters = Collections.unmodifiableList(new ArrayList<>(parameters));
+            decided = Collections.unmodifiableSortedMap(new TreeMap<>(decided));
+            if (!decided.isEmpty() && (decided.firstKey() < 0 || decided.lastKey() >= parameters.size())) {
+                throw new IllegalArgumentException("A decided parameter is outside the write's parameters.");
+            }
+        }
+
+        /**
+         * @param sql        the statement as the client sent it
+         * @param parameters the text values of its bound parameters, in marker order, {@code null} for SQL {@code NULL}
+         */
+        public Write(final String sql, final List<String> parameters) {
+            this(sql, parameters, new TreeMap<>());
         }
 
         /** @param sql the statement, without parameters */

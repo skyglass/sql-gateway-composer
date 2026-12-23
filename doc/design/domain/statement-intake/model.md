@@ -33,6 +33,13 @@ cannot be kept the same, with its rule (`dom~replicated-write-pinner-domain-serv
 function of one transaction shares the slot of its acceptance time; a preview answers it as one row
 (`keep-replicated-writes-the-same-on-every-database`, maintainer, 2026-12-22, start of GH-106).
 
+**Exclusive write** (value object): a pinned write, or a structure change, of an exclusive replicable virtual schema on
+its way into the schema's transaction log: its pinned write, its write mode (answered from its outcome, or with
+`/* sgc: async */` once the log holds it), its idempotency key, and its deadline. It is answered only from the outcome
+every instance reads, never from a local timer
+(`write-an-exclusive-replicable-virtual-schema-through-its-transaction-log`, E1 to E4, maintainer, 2026-12-22, start of
+GH-108).
+
 **Long read** (entity, `dom~long-read~1`): a read a client submitted to run later and fetches by its query ID
 (`run-long-reads-asynchronously-and-fetch-their-results-later`, ADR-144). It is a row of a plain table of the gateway's
 configuration schema, written through its own transaction log (ADR-77), so every instance reports and fetches it; its
@@ -88,6 +95,8 @@ cancels it; the rules live in the entity (ADR-19).
 | PinDecision | `net.skycomposer.sgc.gateway.intake.domain.PinDecision` | IMPLEMENTED | pinned write, or refusal with its rule |
 | ReplicatedWritePinnerDomainService | `net.skycomposer.sgc.gateway.intake.domain.ReplicatedWritePinnerDomainService` | IMPLEMENTED | decide, authorize |
 | ReplicatedWritePinner | `net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase` | IMPLEMENTED | preview |
+| ExclusiveWrite | `net.skycomposer.sgc.gateway.intake.domain.ExclusiveWrite` | PLANNED | pinned write, write mode, idempotency key, deadline |
+| ExclusiveWriteSubmitter | `net.skycomposer.sgc.gateway.intake.application.service.ExclusiveWriteSubmitterUseCase` | PLANNED | submit, answer from the outcome |
 | ProtocolSessions | `net.skycomposer.sgc.gateway.intake.domain.ProtocolSessions` | IMPLEMENTED | open sessions and drain start, held by the keeper |
 | ProtocolSessionKeeper | `net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase` | IMPLEMENTED | lease, drain, end due, resume |
 | NeutralProtocolAdmission | `net.skycomposer.sgc.gateway.intake.domain.NeutralProtocolAdmission` | IMPLEMENTED | allowed origins and served protocol versions |

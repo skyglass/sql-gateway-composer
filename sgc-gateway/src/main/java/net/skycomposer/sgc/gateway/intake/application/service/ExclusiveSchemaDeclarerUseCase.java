@@ -9,6 +9,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 import net.skycomposer.sgc.ddd.ApplicationService;
+import net.skycomposer.sgc.gateway.LoggedAsynchronousWrites;
 import net.skycomposer.sgc.gateway.intake.application.port.DatabaseInspector;
 import net.skycomposer.sgc.gateway.intake.application.port.SchemaConfigurations;
 import net.skycomposer.sgc.gateway.intake.application.port.SessionAccess;
@@ -35,16 +36,20 @@ import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
 public class ExclusiveSchemaDeclarerUseCase {
     private final SchemaConfigurations configurations;
     private final DatabaseInspector inspector;
+    private final LoggedAsynchronousWrites logs;
+    private static final java.time.Duration END_TIMEOUT = java.time.Duration.ofSeconds(10);
     private final SchemaDeclarationDomainService rules = new SchemaDeclarationDomainService();
 
     /**
      * @param configurations the declarations in the configuration database
      * @param inspector      the inspector of the databases
+     * @param logs           the transaction logs, whose log of a dropped declaration ends
      */
     public ExclusiveSchemaDeclarerUseCase(final SchemaConfigurations configurations,
-            final DatabaseInspector inspector) {
+            final DatabaseInspector inspector, final LoggedAsynchronousWrites logs) {
         this.configurations = configurations;
         this.inspector = inspector;
+        this.logs = logs;
     }
 
     /**
@@ -87,8 +92,38 @@ public class ExclusiveSchemaDeclarerUseCase {
         if (refused.isPresent()) {
             return refused;
         }
+        final Optional<Refusal> notEnded = endLog(statement.schema());
+        if (notEnded.isPresent()) {
+            return notEnded;
+        }
         return this.configurations.endExclusive(statement.schema(), facts.role()) ? Optional.empty()
                 : this.rules.end(statement, false, false);
+    }
+
+    /**
+     * Ends the log of the schema's declaration before the declaration goes, so no transaction of it is applied after
+     * the drop; a failure keeps the declaration.
+     */
+    private Optional<Refusal> endLog(final String schema) {
+        final Optional<SchemaConfiguration> declared = this.configurations.all().stream()
+                .map(SchemaDeclaration::configuration).filter(configuration -> configuration.schema().equals(schema)
+                        && configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
+                .findFirst();
+        final Optional<String> identity = declared.flatMap(SchemaConfiguration::logIdentity);
+        if (identity.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            this.logs.end(declared.orElseThrow().reference(), schema, identity.get())
+                    .get(END_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+            return Optional.empty();
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return Optional.of(this.rules.logNotEnded(schema, "interrupted"));
+        } catch (final java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException exception) {
+            final Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+            return Optional.of(this.rules.logNotEnded(schema, String.valueOf(cause.getMessage())));
+        }
     }
 
     /**
@@ -118,6 +153,7 @@ public class ExclusiveSchemaDeclarerUseCase {
                 }
             }
         }
+        problems.addAll(this.logs.halts());
         return problems;
     }
 

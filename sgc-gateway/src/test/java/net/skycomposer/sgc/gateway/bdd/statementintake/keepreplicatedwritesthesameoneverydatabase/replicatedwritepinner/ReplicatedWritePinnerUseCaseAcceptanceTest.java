@@ -131,8 +131,12 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     // [at -> scn~statement-intake.replicated-write-pinner-gives-every-clock-of-a-transaction-one-instant~1]
     // [at -> scn~statement-intake.replicated-write-pinner-pins-the-sessions-values-and-settings~1]
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-what-it-cannot-keep-the-same~1]
-    // [at -> scn~statement-intake.replicated-write-pinner-lets-a-pinnable-write-wait-for-the-log~1]
+    // [at -> scn~statement-intake.replicated-write-pinner-keeps-a-pinnable-write-the-same-on-every-database~1]
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-a-preview-the-write-would-not-pass~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-answers-a-write-from-its-outcome~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1]
     @When("{word} writes {string}")
     public void writes(final String who, final String sql) {
         this.refusedBefore = refusedCount(null);
@@ -210,11 +214,22 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
                 .contains("gateway version"));
     }
 
-    @Then("the statement is refused with the error code that says the schema's transaction log is not written yet")
-    public void theWriteWaitsForTheLog() {
-        assertThat((Throwable) this.answer.error).isNotNull();
-        assertThat(this.answer.error.getMessage()).contains("E-SGC-20:")
-                .contains("commit-writes-to-the-transaction-log-and-apply-them-to-postgresql");
+    @Then("teller is answered with {int} changed row")
+    public void tellerIsAnswered(final int rows) {
+        assertThat((Throwable) this.answer.error).isNull();
+        assertThat(this.answer.updateCount).isEqualTo(rows);
+    }
+
+    @Then("{string} and {string} hold the same row, with the same id, booked_at, and booked_by {string}")
+    public void bothHoldTheSameRow(final String reference, final String subscriber, final String bookedBy) {
+        assertThat(List.of(reference, subscriber)).containsExactly(REFERENCE, SUBSCRIBER);
+        final String row = "SELECT id || ' ' || booked_at || ' ' || booked_by FROM " + TABLE;
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                .pollInterval(java.time.Duration.ofMillis(100)).untilAsserted(() -> {
+                    final String onReference = asOwner(REFERENCE, row);
+                    assertThat(onReference).isNotNull().endsWith(" " + bookedBy);
+                    assertThat(asOwner(SUBSCRIBER, row)).isEqualTo(onReference);
+                });
     }
 
     @Then("{word}'s write {string} is refused the same way")
@@ -245,10 +260,20 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
                 .stream().mapToDouble(Counter::count).sum();
     }
 
-    private Answer run(final String who, final String sql) {
+    /**
+     * Runs one statement through the gateway.
+     *
+     * @param who the login, the DBA's or the teller's
+     * @param sql the statement
+     * @return its answer
+     */
+    public Answer run(final String who, final String sql) {
         final Answer ran = new Answer();
         try (Connection session = login(who); Statement statement = session.createStatement()) {
-            if (statement.execute(sql)) {
+            if (!statement.execute(sql)) {
+                ran.updateCount = statement.getUpdateCount();
+                ran.warning = statement.getWarnings();
+            } else {
                 try (ResultSet result = statement.getResultSet()) {
                     while (result.next()) {
                         final Map<String, String> row = new HashMap<>();
@@ -265,7 +290,55 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         return ran;
     }
 
-    private Connection login(final String who) throws SQLException {
+    /**
+     * @param database the reference or the subscriber
+     * @return a session of the database's apply login, straight to PostgreSQL, as the schema's owner role
+     */
+    public static Connection ownerSession(final String database) throws SQLException {
+        final PostgreSQLContainer container = SharedTestDatabase.container();
+        final Properties login = new Properties();
+        login.setProperty("user", TestProtocolConnector.APPLY_USER);
+        login.setProperty("password", TestProtocolConnector.APPLY_PASSWORD);
+        final Connection apply = DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
+                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + databaseOf(database), login);
+        try (Statement statement = apply.createStatement()) {
+            statement.execute("SET ROLE " + OWNER);
+        } catch (final SQLException exception) {
+            apply.close();
+            throw exception;
+        }
+        return apply;
+    }
+
+    /**
+     * Creates a login role with the scenario's password, which holds nothing.
+     *
+     * @param role the role
+     */
+    public void createLoginRole(final String role) {
+        this.teller.createLoginRole(role);
+    }
+
+    /** @param role a login role the scenario created, which is dropped */
+    public void dropRole(final String role) {
+        this.teller.dropRole(role);
+    }
+
+    /**
+     * @param who  the role that logs in
+     * @param port the port of a gateway instance of the scenario's own
+     * @return the role's connection through that instance, on the reference
+     * @throws SQLException if the gateway or the database refuses the login
+     */
+    public Connection login(final String who, final int port) throws SQLException {
+        return this.teller.throughTheGateway(who, port, REFERENCE);
+    }
+
+    /**
+     * @param who the login, the DBA's or the teller's
+     * @return a session through the gateway on the reference
+     */
+    public Connection login(final String who) throws SQLException {
         if (SharedTestDatabase.DBA.equals(who)) {
             final Properties login = new Properties();
             login.setProperty("user", SharedTestDatabase.DBA);
@@ -280,16 +353,9 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
      *
      * @return the first value of the last statement's answer, if it answers rows
      */
-    private static String asOwner(final String database, final String... statements) throws SQLException {
-        final PostgreSQLContainer container = SharedTestDatabase.container();
-        final Properties login = new Properties();
-        login.setProperty("user", TestProtocolConnector.APPLY_USER);
-        login.setProperty("password", TestProtocolConnector.APPLY_PASSWORD);
+    public static String asOwner(final String database, final String... statements) throws SQLException {
         String value = null;
-        try (Connection apply = DriverManager.getConnection("jdbc:postgresql://" + container.getHost() + ":"
-                + container.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT) + "/" + databaseOf(database), login);
-                Statement statement = apply.createStatement()) {
-            statement.execute("SET ROLE " + OWNER);
+        try (Connection apply = ownerSession(database); Statement statement = apply.createStatement()) {
             for (final String sql : statements) {
                 if (statement.execute(sql)) {
                     try (ResultSet rows = statement.getResultSet()) {
@@ -315,9 +381,36 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         }
     }
 
+    /** @return the answer of the last statement the teller or the DBA wrote */
+    public Answer answer() {
+        return this.answer;
+    }
+
     /** The answer of one statement through the gateway. */
-    private static final class Answer {
+    public static final class Answer {
         private final List<Map<String, String>> rows = new ArrayList<>();
         private SQLException error;
+        private int updateCount = -1;
+        private java.sql.SQLWarning warning;
+
+        /** @return the refusal; {@code null} when it was answered */
+        public SQLException error() {
+            return this.error;
+        }
+
+        /** @return the rows the statement changed; -1 when it answered rows */
+        public int updateCount() {
+            return this.updateCount;
+        }
+
+        /** @return the rows the statement answered */
+        public List<Map<String, String>> rows() {
+            return this.rows;
+        }
+
+        /** @return the first warning of the answer; {@code null} for none */
+        public java.sql.SQLWarning warning() {
+            return this.warning;
+        }
     }
 }

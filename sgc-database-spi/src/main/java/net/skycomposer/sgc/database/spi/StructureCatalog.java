@@ -77,6 +77,21 @@ public interface StructureCatalog {
     }
 
     /**
+     * Whether a client may change the structure of an exclusive replicable virtual schema through the gateway (ADR-154):
+     * its login is a member of the schema's owner role, which the gateway's apply takes for the change.
+     *
+     * @param session a session of the catalog login
+     * @param login   the client's own login
+     * @param schema  the schema
+     * @return whether the client may change it; {@code false} when the provider cannot tell
+     * @throws ProviderException when the database cannot answer
+     */
+    default boolean changesStructureThroughGateway(final ProviderSession session, final String login,
+            final String schema) throws ProviderException {
+        return false;
+    }
+
+    /**
      * Who may write a schema, for its exclusive declaration (ADR-154, ADR-173).
      *
      * @param declarerMayDeclare whether the declarer is a member of the schema's owner role

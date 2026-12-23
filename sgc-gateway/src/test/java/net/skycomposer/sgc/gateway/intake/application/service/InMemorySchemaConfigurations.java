@@ -76,8 +76,10 @@ class InMemorySchemaConfigurations implements SchemaConfigurations {
         if (this.stored.containsKey(configuration.schema())) {
             return false;
         }
-        this.stored.put(configuration.schema(), new SchemaDeclaration(configuration, declaredBy, Instant.EPOCH,
-                databases));
+        this.stored.put(configuration.schema(), new SchemaDeclaration(new SchemaConfiguration(configuration.schema(),
+                configuration.mode(), configuration.reference(),
+                java.util.Optional.of("log-" + configuration.schema() + "-" + this.audit.size())), declaredBy,
+                Instant.EPOCH, databases));
         this.audit.add(declaredBy + " declared " + configuration.schema());
         return true;
     }

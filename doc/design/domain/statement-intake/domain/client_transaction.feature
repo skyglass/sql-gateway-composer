@@ -37,6 +37,20 @@ Feature: Client Transaction
     Then the client transaction holds 2 writes into "transfers"
     And the client transaction refused the last with SQLSTATE "0A000" and error code "E-SGC-110"
 
+  @id:scn~domain-client-transaction_keeps-log-writes-and-direct-writes-apart~1
+  # Covers: dom~client-transaction~1
+  # Needs: at
+  Scenario Outline: A Transaction Writes Either Through a Schema's Transaction Log or Straight to Its Database
+    Given a client transaction that <first>
+    When the client transaction <second>
+    Then the client transaction refused the last with SQLSTATE "0A000" and error code "E-SGC-174"
+    And the client transaction refuses its next statements with SQLSTATE "25P02" and error code "E-SGC-109"
+
+    Examples:
+      | first                                  | second                                 |
+      | holds a write for the log of "bank"    | writes straight to its database        |
+      | wrote straight to its database         | holds a write for the log of "bank"    |
+
   @id:scn~domain-client-transaction_reads-how-a-statement-ends-its-transaction~1
   # Covers: dom~client-transaction~1
   # Needs: at

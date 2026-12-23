@@ -118,7 +118,8 @@ public final class TestProtocolConnector {
         registry.add("sgc.gateway.buffer.max-backlog", () -> "300");
         registry.add("sgc.gateway.instance-group.instance-id", () -> "acceptance");
         registry.add("sgc.gateway.instance-group.directory", () -> ownerOnlyDirectory("instance-group").toString());
-        registry.add("sgc.gateway.object-storage.directory", () -> ownerOnlyDirectory("objects").toString());
+        final String objects = ownerOnlyDirectory("objects").toString();
+        registry.add("sgc.gateway.object-storage.directory", () -> objects);
         registry.add("sgc.gateway.references.rewind-bank.apply-password", () -> "file:" + ownerOnly(
                 "apply.password", APPLY_PASSWORD));
         registry.add("sgc.gateway.references.rewind-bank.catalog-user", () -> CATALOG_USER);
@@ -156,13 +157,28 @@ public final class TestProtocolConnector {
                         APPLY_PASSWORD));
                 SharedTestDatabase.applySetup("apply-schema", java.util.Map.of("ROLE", APPLY_USER, "APPLY_SCHEMA",
                         APPLY_USER));
+                created();
+                SharedTestDatabase.applySetup(SUBSCRIBER_DATABASE, "apply-schema", java.util.Map.of("ROLE",
+                        APPLY_USER, "APPLY_SCHEMA", APPLY_USER));
                 SharedTestDatabase.applySetup("long-read-results", java.util.Map.of("ROLE", APPLY_USER,
                         "RESULTS_SCHEMA", RESULTS_SCHEMA));
             } catch (final java.sql.SQLException exception) {
                 throw new IllegalStateException(exception);
             }
             applyCreated = true;
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> dropRole(APPLY_USER)));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                dropOwnedIn(SUBSCRIBER_DATABASE, APPLY_USER);
+                dropRole(APPLY_USER);
+            }));
+        }
+
+        private static void dropOwnedIn(final String database, final String role) {
+            try (java.sql.Connection dba = SharedTestDatabase.asDba(database);
+                    java.sql.Statement statement = dba.createStatement()) {
+                statement.execute("DROP OWNED BY " + role);
+            } catch (final java.sql.SQLException _) {
+                // the shared container or the database may be gone already
+            }
         }
 
         private static void dropRole(final String role) {

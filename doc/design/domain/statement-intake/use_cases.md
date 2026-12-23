@@ -201,6 +201,18 @@ Covers:
 
 Needs: scn
 
+### exclusive-write-submitter
+
+`uc~statement-intake.exclusive-write-submitter~1`
+
+Status: proposed
+
+Covers:
+- `bp~build-and-run-an-event-sourced-application~1`
+- `act~client-application~1`
+
+Needs: scn
+
 ### schema-lister
 
 `uc~statement-intake.schema-lister~1`

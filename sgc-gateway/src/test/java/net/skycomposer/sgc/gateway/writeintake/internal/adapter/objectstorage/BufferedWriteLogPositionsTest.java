@@ -285,12 +285,13 @@ class BufferedWriteLogPositionsTest {
         final byte[] current = positions.snapshot();
         // the same state in format 2, which had no releases
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
-        // and the producer sessions of format 7: their count
-        final int transactions = Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
+        // the producer sessions of format 7: their count; the acceptance times of format 8: the last, and their count;
+        // the ended log identities of format 9: their count; and the checksums and halts of format 10: their counts
+        final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
-                current.length - transactions - Long.BYTES - 2 * Integer.BYTES);
+                current.length - transactions - Long.BYTES - 5 * Integer.BYTES);
         formatTwo[3] = 2;
         final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
         restored.restore(formatTwo);
@@ -539,5 +540,171 @@ class BufferedWriteLogPositionsTest {
         new BufferedWriteAppliedPositions(restored).apply(4, producerEntries().get(3));
         restored.apply(5, producerEntries().get(4));
         assertThat(restored.snapshot()).isEqualTo(asOf.getLast());
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void givesEachTransactionAnAcceptanceTimeThatGrowsInTheLogsOrderAndKeepsItInTheSnapshot() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(logged("t-1", "bank", null),
+                logged("t-2", "bank", null)), 5_000L).metadata());
+        positions.apply(2, new IntakeBatch("intake/gw-2/1/1", List.of(logged("t-3", "bank", null)), 4_000L)
+                .metadata());
+        positions.apply(3, batch("intake/gw-3/1/1", logged("t-4", "bank", null)));
+
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_000L, 5_001L, 5_002L, 0L);
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(positions.snapshot());
+        assertThat(restored.committedAfter("rewind-bank", "bank", 0, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_000L, 5_001L, 5_002L, 0L);
+        restored.apply(4, new IntakeBatch("intake/gw-1/1/2", List.of(logged("t-5", "bank", null)), 1_000L)
+                .metadata());
+        assertThat(restored.committedAfter("rewind-bank", "bank", 4, 10))
+                .extracting(BufferedWriteLogPositions.Committed::acceptedAt).containsExactly(5_003L);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void completesAWaitForAnOutcomeOnceTheInstanceGroupRecordsIt() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final java.util.concurrent.CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome>
+                waiting = positions.outcomeRecorded("rewind-bank", "bank", 1);
+        final java.util.concurrent.CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome>
+                given = positions.outcomeRecorded("rewind-bank", "bank", 2);
+        given.cancel(false);
+        assertThat(waiting).isNotDone();
+
+        positions.applied("rewind-bank", "bank", 0, 0, List.of(new net.skycomposer.sgc.database.spi.LogApplier
+                .TransactionOutcome(1, "t-1", Optional.empty(), List.of(1L), Optional.empty()),
+                new net.skycomposer.sgc.database.spi.LogApplier.TransactionOutcome(2, "t-2", Optional.empty(),
+                        List.of(), Optional.of("23505"))));
+
+        assertThat(waiting).isCompletedWithValue(new net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome(
+                List.of(1L), Optional.empty()));
+        assertThat(positions.outcomeRecorded("rewind-bank", "bank", 2)).isCompletedWithValue(
+                new net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome(List.of(), Optional.of("23505")));
+    }
+
+    private static IntakeBatch.Logged declared(final String id, final String key, final String identity) {
+        final AsynchronousTransaction plain = IntakeBatchTest.transaction("bank", key);
+        return new IntakeBatch.Logged(id, new AsynchronousTransaction(plain.reference(), plain.schema(),
+                plain.writes(), plain.idempotencyKey(), plain.searchPath(), plain.role(), plain.producer(),
+                plain.deadline(), true, Optional.of(identity)));
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void endsADroppedDeclarationsLogAndGoesOnFromItsLastPositionWithTheNextDeclaration() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, batch("intake/gw-1/1/1", declared("t-1", "pay-1", "log-1"),
+                declared("t-2", null, "log-1")));
+        positions.applied("rewind-bank", "bank", 1, 1_000);
+
+        positions.ended("rewind-bank", "bank", "log-1", 2_000);
+        positions.ended("rewind-bank", "bank", "log-1", 3_000);
+
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10)).isEmpty();
+        assertThat(positions.appliedPosition("rewind-bank", "bank")).isEqualTo(2);
+        assertThat(positions.backlog("rewind-bank", "bank")).isZero();
+        assertThat(positions.releasedUpTo(2_000)).containsExactly("intake/gw-1/1/1");
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-3", null, "log-1"), declared("t-4", "pay-1", "log-2")));
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10)).containsExactly(
+                new BufferedWriteLogPositions.Committed(3, "t-4", "intake/gw-1/1/2", 1));
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void refusesATransactionOfAnEndedLogWithTheErrorThatNamesTheDrop() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.ended("rewind-bank", "bank", "log-1", 1_000);
+        final java.util.concurrent.CompletableFuture<List<net.skycomposer.sgc.gateway.writeintake.domain
+                .BufferAcceptance>> accepted = positions.awaiting("intake/gw-1/1/1");
+
+        positions.apply(1, batch("intake/gw-1/1/1", declared("t-1", null, "log-1")));
+
+        assertThat(accepted.join().getFirst().refusal()).hasValueSatisfying(refusal -> {
+            assertThat(refusal.check()).isEqualTo(BufferedWriteLogPositions.ENDED_CHECK);
+            assertThat(refusal.sqlState()).isEqualTo("55000");
+            assertThat(refusal.message()).startsWith("E-SGC-175:").contains("bank");
+        });
+        assertThat(positions.lastPosition("rewind-bank", "bank")).isZero();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void keepsTheEndedLogIdentitiesInItsSnapshot() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.ended("rewind-bank", "bank", "log-1", 1_000);
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(positions.snapshot());
+        final java.util.concurrent.CompletableFuture<List<net.skycomposer.sgc.gateway.writeintake.domain
+                .BufferAcceptance>> accepted = restored.awaiting("intake/gw-1/1/1");
+
+        new BufferedWriteLogEnds(restored).apply(1, BufferedWriteLogEnds.entry("rewind-bank", "bank", "log-1", 2_000));
+        restored.apply(2, batch("intake/gw-1/1/1", declared("t-1", null, "log-1"), declared("t-2", null, "log-2")));
+
+        assertThat(accepted.join()).extracting(acceptance -> acceptance.refusal().isPresent())
+                .containsExactly(true, false);
+        assertThat(new BufferedWriteLogEnds(restored).kind()).isEqualTo(BufferedWriteLogPositions.ENDED_KIND);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void readsNothingAtOrAfterAHaltKeepsItInTheSnapshotAndForgetsItWithTheEndedLog() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(declared("t-1", null, "log-1")))
+                .metadata("ab".repeat(32)));
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-2", null, "log-1")));
+        final BufferedWriteLogPositions.Halt halt = new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 2,
+                "intake/gw-1/1/2", "missing");
+
+        positions.halted(halt, false);
+        positions.halted(new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 3, "intake/gw-1/1/3", "changed"),
+                false);
+
+        assertThat(positions.digest("intake/gw-1/1/1")).contains("ab".repeat(32));
+        assertThat(positions.digest("intake/gw-1/1/2")).isEmpty();
+        assertThat(positions.firstPosition("rewind-bank", "bank", "intake/gw-1/1/2")).contains(2L);
+        assertThat(positions.committedAfter("rewind-bank", "bank", 0, 10)).extracting("position")
+                .containsExactly(1L);
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(positions.snapshot());
+        assertThat(restored.halts()).containsExactly(halt);
+        assertThat(restored.digest("intake/gw-1/1/1")).contains("ab".repeat(32));
+        restored.halted(new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 3, "intake/gw-1/1/3", "changed"),
+                true);
+        assertThat(restored.halts()).as("a lift of another object changes nothing").containsExactly(halt);
+        restored.halted(halt, true);
+        assertThat(restored.committedAfter("rewind-bank", "bank", 0, 10)).extracting("position")
+                .containsExactly(1L, 2L);
+
+        positions.ended("rewind-bank", "bank", "log-1", 1_000);
+        assertThat(positions.halt("rewind-bank", "bank")).isEmpty();
+        positions.removed("intake/gw-1/1/1");
+        assertThat(positions.digest("intake/gw-1/1/1")).isEmpty();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void changesNothingWhenTheEntryThatEndsOrHaltsALogIsDeliveredAgain() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, batch("intake/gw-1/1/1", declared("t-1", null, "log-1")));
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-2", null, "log-2")));
+        final BufferedWriteLogPositions.Halt halt = new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 2,
+                "intake/gw-1/1/2", "missing");
+        final BufferedWriteLogHalts halts = new BufferedWriteLogHalts(positions);
+        final BufferedWriteLogEnds ends = new BufferedWriteLogEnds(positions);
+
+        halts.apply(3, BufferedWriteLogHalts.entry(halt, false));
+        final byte[] halted = positions.snapshot();
+        halts.apply(4, BufferedWriteLogHalts.entry(halt, false));
+        assertThat(positions.snapshot()).as("a halt delivered again").isEqualTo(halted);
+
+        final byte[] end = BufferedWriteLogEnds.entry("rewind-bank", "bank", "log-1", 1_000);
+        ends.apply(5, end);
+        final byte[] ended = positions.snapshot();
+        ends.apply(6, end);
+        assertThat(positions.snapshot()).as("an end delivered again").isEqualTo(ended);
     }
 }

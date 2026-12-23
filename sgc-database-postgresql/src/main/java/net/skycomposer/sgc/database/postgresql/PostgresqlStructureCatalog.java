@@ -167,6 +167,14 @@ final class PostgresqlStructureCatalog implements StructureCatalog {
 
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     @Override
+    public boolean changesStructureThroughGateway(final ProviderSession session, final String login,
+            final String schema) throws ProviderException {
+        final List<List<Object>> member = rows(session, DECLARER, List.of(login, login, schema));
+        return !member.isEmpty() && Boolean.TRUE.equals(member.getFirst().getFirst());
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
     public Optional<SchemaWriters> writers(final ProviderSession session, final String schema, final String declarer,
             final String onlyWriter) throws ProviderException {
         final List<List<Object>> declares = rows(session, DECLARER, List.of(declarer, declarer, schema));

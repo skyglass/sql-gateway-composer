@@ -56,3 +56,13 @@ Feature: Replicated Write Pinner Domain Service
       | may write it              | pinned                                            |
       | may not write it          | refused by rule "E-SGC-166" with SQLSTATE "42501" |
       | could not be asked about  | refused by rule "E-SGC-167" with SQLSTATE "08001" |
+
+  @id:scn~domain-replicated-write-pinner-domain-service_draws-values-once-and-leaves-the-time-to-the-log~1
+  # Covers: dom~replicated-write-pinner-domain-service~1
+  # Needs: at
+  Scenario: A Pinned Write's Drawn Values Are Drawn Once, and Its Acceptance Time Is Left to the Transaction Log
+    Given the provider pinned the write of "bank.transfers" with the slots "$2 gen_random_uuid(), $3 random(), $4 now(), $5 current_user"
+    And the write's own parameter "$1" is "10"
+    When the pinner decides the write
+    Then its parameters are "10", a UUID of version 4, a number from 0 to 1, no value, and "teller"
+    And the gateway decides the slots "$2, $3, $4", which a resend of the same transaction may change

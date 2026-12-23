@@ -81,6 +81,15 @@ class WriteIntakeAsynchronousWritesTest {
                 WRITE)).isEqualTo(new GatewayAnswer.Refused("58000", "E-SGC-105: lost"));
         assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalArgumentException("E-SGC-106: big")),
                 WRITE)).isEqualTo(new GatewayAnswer.Refused("54000", "E-SGC-106: big"));
+        assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalStateException("E-SGC-115: wrapped",
+                new net.skycomposer.sgc.storage.ObjectStorageUnavailableException(
+                        net.skycomposer.sgc.storage.ObjectStorage.BucketState.UNREACHABLE, "E-OBJ-2: gone"))), WRITE))
+                .isEqualTo(new GatewayAnswer.Refused("08001", "E-SGC-115: wrapped"));
+        assertThat(append(transaction -> CompletableFuture.failedFuture(new IllegalStateException("E-SGC-105: claimed",
+                new net.skycomposer.sgc.storage.ObjectStorageUnavailableException(
+                        net.skycomposer.sgc.storage.ObjectStorage.BucketState.CLAIMED_BY_ANOTHER_INSTALLATION,
+                        "E-SGC-116: another installation"))), WRITE))
+                .isEqualTo(new GatewayAnswer.Refused("58000", "E-SGC-105: claimed"));
     }
 
     @Test
@@ -121,6 +130,32 @@ class WriteIntakeAsynchronousWritesTest {
         assertThat(writes.awaitApplied("rewind-bank", "transfers", 8, Duration.ofMillis(20))).isFalse();
         assertThat(registry.get(WriteIntakeAsynchronousWrites.READ_YOUR_WRITES_WAIT).tag("outcome", "late").timer()
                 .count()).isEqualTo(2);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void waitsForTheOutcomeOfATransactionAndStopsAtTheTimeoutOrAnInterrupt() {
+        final AsynchronousWriteAcceptorUseCase acceptor = mock(AsynchronousWriteAcceptorUseCase.class);
+        when(acceptor.outcomeRecorded("rewind-bank", "bank", 7)).thenReturn(CompletableFuture.completedFuture(
+                new net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome(List.of(1L), Optional.empty())));
+        final CompletableFuture<net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome> never =
+                new CompletableFuture<>();
+        when(acceptor.outcomeRecorded("rewind-bank", "bank", 8)).thenReturn(never);
+        final WriteIntakeAsynchronousWrites writes = new WriteIntakeAsynchronousWrites(acceptor,
+                new SimpleMeterRegistry());
+
+        assertThat(writes.awaitOutcome("rewind-bank", "bank", 7, Duration.ofSeconds(5)))
+                .contains(new AsynchronousWrites.Outcome(List.of(1L), Optional.empty()));
+        assertThat(writes.awaitOutcome("rewind-bank", "bank", 8, Duration.ofMillis(20))).isEmpty();
+        assertThat(never).isCancelled();
+        when(acceptor.outcomeRecorded("rewind-bank", "bank", 9)).thenReturn(new CompletableFuture<>());
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(writes.awaitOutcome("rewind-bank", "bank", 9, Duration.ofSeconds(5))).isEmpty();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test

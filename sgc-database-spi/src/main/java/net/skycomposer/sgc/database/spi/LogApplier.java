@@ -80,8 +80,21 @@ public interface LogApplier {
      * @param schema  the buffered schema
      * @param term    the leader's term, the fence
      * @param members the log transactions, in position order, at least one
+     * @param asOwner whether its writes run as the schema's owner role, as the writes of an exclusive replicable
+     *                virtual schema do, so a structure change creates what the owner role owns (ADR-154)
      */
-    record Batch(String schema, long term, List<Member> members) {
+    record Batch(String schema, long term, List<Member> members, boolean asOwner) {
+        /**
+         * A batch whose writes run as the apply login.
+         *
+         * @param schema  the buffered schema
+         * @param term    the leader's term, the fence
+         * @param members the log transactions, in position order, at least one
+         */
+        public Batch(final String schema, final long term, final List<Member> members) {
+            this(schema, term, members, false);
+        }
+
         /** Validates the batch and copies its members. */
         public Batch {
             Objects.requireNonNull(schema, "schema must not be null");

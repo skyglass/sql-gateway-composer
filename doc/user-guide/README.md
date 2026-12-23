@@ -242,7 +242,7 @@ its reference database, so nothing needs declaring. A configuration says how the
 | none | goes unchanged to the schema's reference | goes unchanged to the schema's reference |
 | `BUFFERED` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until buffered writes arrive |
 | `REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until replication arrives |
-| `EXCLUSIVE_REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until the gateway writes the schema's transaction log |
+| `EXCLUSIVE_REPLICABLE` | goes unchanged to the schema's reference | goes into the schema's transaction log and is applied to every database ([Write an exclusive schema](write-an-exclusive-schema.md)) |
 
 ### Schemas need no declaration
 
@@ -320,10 +320,19 @@ into the schema is refused with `E-SGC-20`, and reads pass.
 
 The gateway checks the databases in the order the statement names them, and refuses with the first one that is not
 fit. Later, the readiness checks every declared database again: a database where another login may write the schema
-turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`.
+turns `deviating`, and the gateway's readiness is down, naming the schema, the database, and `E-SGC-158`. Each batch of
+the schema's transaction log is checked against the SHA-256 its commit recorded whenever a database reads it from object
+storage: a batch that is missing or changed there halts the schema's log at its first position, so no database applies a
+transaction at or after it, and the readiness is down with `E-SGC-177`, naming the schema, the position, and the object.
+Restore the object from a backup of the object storage, and the log goes on by itself.
 
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
-DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`.
+DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's
+transaction log: a write the log holds that no database applied yet is never applied, the log's objects stay in object
+storage for `sgc.gateway.buffer.retention`, and a write sent later for the dropped declaration is refused with `55000`
+and `E-SGC-175`. While the instance group cannot end the log, the drop is refused with `57P03` and `E-SGC-176`, and the
+declaration stays. A new declaration of the schema gets a log of its own, with another identity, whose positions go on
+from the old log's last one.
 
 Until then, a replicable configuration of the older kind is written by the DBA into the configuration database, without
 an audit row:

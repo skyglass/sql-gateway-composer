@@ -89,7 +89,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${SCHEMA} TO ${ROLE
 
 It keeps its applied position, the fence of the leader's term, and the dead letters in tables of a schema of its own,
 `sgc_apply` by default (`sgc.gateway.buffer.apply.schema`), which it creates at its first apply; the DBA creates the
-schema for it:
+schema for it on each database it applies to, also on each subscriber of an exclusive replicable virtual schema:
 
 <!-- fresh-database-setup:apply-schema -->
 ```sql

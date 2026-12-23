@@ -29,6 +29,7 @@ Feature: instance-leader-elector
     When the leader stops
     Then the remaining instances have applied the entry once
 
+  @Slow
   @id:scn~operations.instance-leader-elector-reports-not-ready-without-a-leader~1
   # Covers: req~elect-one-leader-among-the-gateways-instances~1
   # Covers: uc~operations.instance-leader-elector~1
@@ -57,6 +58,7 @@ Feature: instance-leader-elector
     When a follower loses its storage and starts again
     Then it rejoins as a listener, applies the five entries, and only then becomes a follower that votes
 
+  @Slow
   @id:scn~operations.instance-leader-elector-refuses-a-peer-without-the-installations-certificate~1
   # Covers: req~elect-one-leader-among-the-gateways-instances~1
   # Covers: uc~operations.instance-leader-elector~1

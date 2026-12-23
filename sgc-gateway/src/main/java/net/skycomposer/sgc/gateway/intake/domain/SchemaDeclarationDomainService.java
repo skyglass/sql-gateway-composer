@@ -231,4 +231,19 @@ public final class SchemaDeclarationDomainService {
     private static boolean listable(final SchemaConfiguration configuration, final ClientSession session) {
         return configuration.mode() != SchemaMode.PASS_THROUGH && configuration.reference().equals(session.reference());
     }
+
+    /**
+     * @param schema the exclusive replicable virtual schema whose declaration was to be dropped
+     * @param cause  why the instance group did not commit the end of its log
+     * @return the refusal of the drop, which keeps the declaration and its log
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    public Refusal logNotEnded(final String schema, final String cause) {
+        return new Refusal("57P03", ErrorMessage.error("E-SGC-176")
+                .message("The declaration of the exclusive replicable virtual schema {{schema}} was not dropped: its "
+                        + "transaction log could not be ended on every instance: {{cause|uq}}", schema, cause)
+                .mitigation("Drop it again once the instance group and the object storage answer; the declaration "
+                        + "and its log are unchanged.")
+                .toString());
+    }
 }

@@ -37,6 +37,8 @@ Make the replicated event log tamper-evident: every journal entry carries a chec
 * A checksum difference on a database of an exclusive replicable virtual schema stops the apply to that database
   before its next transaction, by default, or repairs it from the transaction log when the schema chose `repair`
   (ADR-212); the schema's other databases go on.
+* A tampered entry of the transaction log stops the database that finds it, and a rebuilt subscriber equals the
+  reference by checksum (moved from `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`, planning audit of GH-108, maintainer, 2026-12-22: "confirm all").
 
 ## Tasks
 

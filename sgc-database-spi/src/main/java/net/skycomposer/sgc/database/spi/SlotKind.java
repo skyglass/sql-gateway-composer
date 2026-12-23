@@ -12,7 +12,7 @@ public enum SlotKind {
     DRAWN_NUMBER,
     /** a UUID drawn at random */
     DRAWN_UUID,
-    /** the next value of a sequence, which the transaction log allocates */
+    /** the next value of a sequence; no provider pins it yet, a write that draws one is refused */
     SEQUENCE_VALUE,
     /** the client's own login, which the statement reads from its session */
     SESSION_LOGIN,

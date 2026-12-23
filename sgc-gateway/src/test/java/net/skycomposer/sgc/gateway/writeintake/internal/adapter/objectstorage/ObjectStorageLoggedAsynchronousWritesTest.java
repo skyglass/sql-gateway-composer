@@ -63,8 +63,84 @@ class ObjectStorageLoggedAsynchronousWritesTest {
         storage.list("").forEach(storage::delete);
         final ObjectStorageLoggedAsynchronousWrites uncached = new ObjectStorageLoggedAsynchronousWrites(storage,
                 positions, group, Clock.systemUTC());
-        assertThatThrownBy(() -> uncached.after("rewind-bank", "transfers", 0, 10))
-                .hasMessageStartingWith("E-SGC-115");
+        assertThat(uncached.after("rewind-bank", "transfers", 0, 10)).as("the reference reads from memory")
+                .extracting(LoggedAsynchronousWrites.Logged::position).containsExactly(3L);
+        assertThat(uncached.afterFromStorage("rewind-bank", "transfers", 0, 10)).isEmpty();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void haltsTheLogAtAChangedOrMissingBatchAndGoesOnOnceItIsRestored(@TempDir final Path bucket) {
+        final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(positions),
+                new AtomicLong());
+        try (ObjectStorageBufferedWriteLog log = new ObjectStorageBufferedWriteLog(storage, group, positions,
+                new ObjectStorageBufferedWriteLog.Settings(Duration.ofMillis(1), 1, Duration.ofSeconds(2)),
+                task -> Thread.ofVirtual().start(task), new SimpleAsyncTaskScheduler())) {
+            for (final String id : List.of("1", "2")) {
+                log.append(deposit("transfers", id)).orTimeout(10, TimeUnit.SECONDS).join();
+            }
+        }
+        final ObjectStorageLoggedAsynchronousWrites logged = new ObjectStorageLoggedAsynchronousWrites(storage,
+                positions, group, Clock.systemUTC());
+        final String first = positions.committedAfter("rewind-bank", "transfers", 0, 1).getFirst().objectKey();
+        final byte[] original = storage.read(first).orElseThrow();
+        assertThat(positions.digest(first)).contains(IntakeBatch.sha256(original));
+        final byte[] changed = original.clone();
+        changed[changed.length - 1] ^= 1;
+        storage.delete(first);
+        storage.create(first, changed);
+
+        assertThat(logged.afterFromStorage("rewind-bank", "transfers", 0, 10)).isEmpty();
+        assertThat(positions.halt("rewind-bank", "transfers")).hasValueSatisfying(halt -> {
+            assertThat(halt.position()).isEqualTo(1);
+            assertThat(halt.damage()).isEqualTo("changed");
+        });
+        assertThat(logged.halts()).singleElement().asString().startsWith("E-SGC-177:").contains("transfers")
+                .contains("position 1");
+        assertThat(logged.after("rewind-bank", "transfers", 0, 10)).as("no database applies at or after the halt")
+                .isEmpty();
+
+        storage.delete(first);
+        assertThat(logged.afterFromStorage("rewind-bank", "transfers", 0, 10)).isEmpty();
+        assertThat(positions.halt("rewind-bank", "transfers")).isPresent();
+
+        storage.create(first, original);
+        logged.afterFromStorage("rewind-bank", "transfers", 0, 10);
+        assertThat(positions.halts()).isEmpty();
+        assertThat(logged.afterFromStorage("rewind-bank", "transfers", 0, 10))
+                .extracting(LoggedAsynchronousWrites.Logged::position).containsExactly(1L, 2L);
+        assertThat(logged.halts()).isEmpty();
+    }
+
+    // [utest -> dsn~provider-rewrites-writes-into-typed-slots~1]
+    @Test
+    void fillsTheAcceptanceTimeSlotsOfAWriteInUtcWithMicroseconds() {
+        final java.util.SortedMap<Integer, net.skycomposer.sgc.database.spi.SlotKind> decided = new java.util.TreeMap<>(
+                java.util.Map.of(0, net.skycomposer.sgc.database.spi.SlotKind.DRAWN_NUMBER, 1,
+                        net.skycomposer.sgc.database.spi.SlotKind.ACCEPTANCE_TIME));
+        final AsynchronousTransaction.Write write = new AsynchronousTransaction.Write("INSERT INTO t VALUES ($1, $2, $3)",
+                Arrays.asList("0.25", null, "teller"), decided);
+
+        assertThat(ObjectStorageLoggedAsynchronousWrites.filled(write, 1_766_404_800_123_456L))
+                .containsExactly("0.25", "2025-12-22 12:00:00.123456Z", "teller");
+        final AsynchronousTransaction.Write plain = new AsynchronousTransaction.Write("DELETE FROM t", List.of());
+        assertThat(ObjectStorageLoggedAsynchronousWrites.filled(plain, 1L)).isSameAs(plain.parameters());
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void keysAnAppliedPositionWithItsLastOutcomeSoNewerOutcomesOfAStuckPositionTakeEffect() {
+        final LogApplier.TransactionOutcome third = new LogApplier.TransactionOutcome(3, "tx-3", Optional.empty(),
+                List.of(1L), Optional.empty());
+        final LogApplier.TransactionOutcome fourth = new LogApplier.TransactionOutcome(4, "tx-4", Optional.empty(),
+                List.of(), Optional.of("23505"));
+
+        assertThat(ObjectStorageLoggedAsynchronousWrites.appliedKey("rewind-bank", "bank", 2, List.of()))
+                .isEqualTo("applied/rewind-bank/bank/2");
+        assertThat(ObjectStorageLoggedAsynchronousWrites.appliedKey("rewind-bank", "bank", 2, List.of(fourth, third)))
+                .isEqualTo("applied/rewind-bank/bank/2/4");
     }
 
     private static AsynchronousTransaction deposit(final String schema, final String id) {

@@ -5,7 +5,7 @@
 | `sgc-errors` | error codes with mitigations | |
 | `sgc-database-spi` | `DatabaseProvider` (ADR-151), with the optional ports `SqlDialect`, `WireProtocolServer`, `LoginForwarder`, `GrantInspector`, `NativeTransactionLogReader` (required of a reference database), `ChannelNotifier` | `sgc-errors` |
 | `sgc-database-postgresql` | the PostgreSQL provider, the first of the pluggable database providers | `sgc-database-spi` |
-| `sgc-database-postgresql-transaction-logs` (planned, created by `commit-writes-to-the-transaction-log-and-apply-them-to-postgresql`) | the PostgreSQL adapters of both transaction log formats, part of the PostgreSQL provider's distribution (ADR-156) | `sgc-database-spi` |
+| `sgc-database-postgresql-transaction-logs` (planned, created by `keep-the-transaction-log-in-iceberg-format`; in OS-1 the log applier of `sgc-database-postgresql` applies the proprietary format) | the PostgreSQL adapters of both transaction log formats, part of the PostgreSQL provider's distribution (ADR-156) | `sgc-database-spi` |
 | `sgc-identity-spi`, `sgc-identity-keycloak` | token validation, subject mapping | `sgc-errors` |
 | `sgc-object-storage` | `ObjectStorage`, one port to keep objects in S3-compatible storage with a conditional create: a directory for tests, and S3 for SeaweedFS and Amazon S3 (ADR-155) | `sgc-errors` |
 | `sgc-model` | annotations, `AggregateLifecycle`, domain schema, event envelope, REST model | |

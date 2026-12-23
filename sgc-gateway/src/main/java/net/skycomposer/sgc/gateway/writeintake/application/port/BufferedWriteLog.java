@@ -59,4 +59,17 @@ public interface BufferedWriteLog {
      * @return what the apply recorded of the transaction with its commit, empty when it is not applied or no longer kept
      */
     Optional<RecordedOutcome> outcome(String reference, String schema, long position);
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  a transaction's position
+     * @return completes with what the apply recorded of the transaction once the instance group tells this instance; a
+     *         caller that stops waiting cancels it
+     */
+    default CompletableFuture<RecordedOutcome> outcomeRecorded(final String reference, final String schema,
+            final long position) {
+        return outcome(reference, schema, position).map(CompletableFuture::completedFuture)
+                .orElseGet(CompletableFuture::new);
+    }
 }
