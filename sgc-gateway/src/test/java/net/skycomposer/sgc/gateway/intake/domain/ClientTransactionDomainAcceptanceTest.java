@@ -76,6 +76,19 @@ public class ClientTransactionDomainAcceptanceTest {
                 new ClientTransaction.HeldWrite("INSERT INTO " + schema + ".t VALUES (1)", List.of())));
     }
 
+    // [at -> scn~domain-client-transaction_keeps-log-writes-and-direct-writes-apart~1]
+    @Given("a client transaction that holds a write for the log of {string}")
+    @When("the client transaction holds a write for the log of {string}")
+    public void itHoldsAWriteForTheLogOf(final String schema) {
+        itHoldsAWriteInto(schema);
+    }
+
+    @Given("a client transaction that wrote straight to its database")
+    @When("the client transaction writes straight to its database")
+    public void itWritesStraightToItsDatabase() {
+        step(this.transaction.writesDirectly());
+    }
+
     @Then("the client transaction holds {int} writes into {string}")
     public void itHoldsWritesInto(final int count, final String schema) {
         assertThat(this.transaction.held()).hasValueSatisfying(held -> {

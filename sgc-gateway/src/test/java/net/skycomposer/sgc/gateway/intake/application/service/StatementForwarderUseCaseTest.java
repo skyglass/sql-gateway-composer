@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import net.skycomposer.sgc.database.spi.ClientStatement;
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.database.spi.RelationName;
+import net.skycomposer.sgc.gateway.intake.application.port.GatewayWriters;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.SessionSearchPath;
 import net.skycomposer.sgc.database.spi.StatementAnalysis;
@@ -27,6 +28,7 @@ import net.skycomposer.sgc.gateway.IntakeChecks;
 import net.skycomposer.sgc.gateway.intake.application.port.StatementGrammar;
 import net.skycomposer.sgc.gateway.intake.domain.ClientSession;
 import net.skycomposer.sgc.gateway.intake.domain.ClientTransaction;
+import net.skycomposer.sgc.gateway.intake.domain.WriteMode;
 import net.skycomposer.sgc.gateway.intake.domain.OwnAsynchronousWrites;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration;
 import net.skycomposer.sgc.gateway.intake.domain.SchemaMode;
@@ -473,13 +475,16 @@ class StatementForwarderUseCaseTest {
         assertThat(this.awaitedOutcomes).isEmpty();
     }
 
+    private Optional<Boolean> mayChangeStructure = Optional.of(true);
+
     private StatementForwarderUseCase exclusiveForwarder() {
         this.configurations.save(new SchemaConfiguration("bank", SchemaMode.EXCLUSIVE_REPLICABLE, "rewind-bank"), "dba");
         final RelationName transfers = RelationName.of("bank", "transfers");
         return new StatementForwarderUseCase(new StatementGrammar() {
             @Override
             public StatementAnalysis analyze(final String sql) {
-                return new StatementAnalysis(StatementKind.WRITE, Set.of(transfers));
+                return new StatementAnalysis(sql.startsWith("CREATE") ? StatementKind.DDL : StatementKind.WRITE,
+                        Set.of(transfers));
             }
 
             @Override
@@ -487,10 +492,130 @@ class StatementForwarderUseCaseTest {
                 return Optional.of(WritePinning.pinned("INSERT INTO bank.transfers VALUES ($1)", List.of(), transfers,
                         Set.of("INSERT")));
             }
-        }, this.configurations, (route, schemas) -> { }, this.checks, this.grants, this.writes,
-                (reference, login, table, privileges) -> Optional.of(true),
-                (rule, reference) -> this.counted.add("refused " + rule), "reference", Duration.ofMillis(200),
+        }, this.configurations, (route, schemas) -> { }, this.checks, this.grants, this.writes, new GatewayWriters() {
+            @Override
+            public Optional<Boolean> mayWrite(final String reference, final String login, final RelationName table,
+                    final Set<String> privileges) {
+                return Optional.of(true);
+            }
+
+            @Override
+            public Optional<Boolean> mayChangeStructure(final String reference, final String login,
+                    final String schema) {
+                return StatementForwarderUseCaseTest.this.mayChangeStructure;
+            }
+        }, (rule, reference) -> this.counted.add("refused " + rule), "reference", Duration.ofMillis(200),
                 Duration.ofSeconds(30), Duration.ofSeconds(1));
+    }
+
+    private static final ClientSession BANK = new ClientSession("rewind-bank", "bank");
+
+    /** Sends a statement into schema bank of the session's transaction, and keeps the transaction afterwards. */
+    private Optional<GatewayAnswer> arrivesInBank(final StatementForwarderUseCase forwarder, final String sql,
+            final ClientStatement.Transaction status) {
+        final StatementForwarderUseCase.Decided decided = forwarder.admit(ClientStatement.unbound(sql, status), BANK,
+                TELLER, SessionSearchPath.of("bank"), this.transaction);
+        this.transaction = decided.transaction();
+        return decided.answer();
+    }
+
+    /** Runs a deferred statement into schema bank of the session's transaction, and keeps the transaction. */
+    private GatewayAnswer runsInBank(final StatementForwarderUseCase forwarder, final String sql,
+            final ClientStatement.Transaction status) {
+        final StatementForwarderUseCase.Decided decided = forwarder.buffer(ClientStatement.bound(sql, List.of(),
+                status), BANK, TELLER, SessionSearchPath.of("bank"), this.transaction);
+        this.transaction = decided.transaction();
+        return decided.answer().orElseThrow();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aSynchronousTransactionBlockIsLoggedAtCommitAndAnsweredFromItsOutcome() {
+        final StatementForwarderUseCase forwarder = exclusiveForwarder();
+        this.outcome = Optional.of(new AsynchronousWrites.Outcome(List.of(1L, 1L), Optional.empty()));
+
+        for (final String insert : List.of("INSERT INTO bank.transfers VALUES (1)",
+                "INSERT INTO bank.transfers VALUES (2)")) {
+            assertThat(arrivesInBank(forwarder, insert, OPEN)).contains(new GatewayAnswer.Deferred());
+            assertThat(runsInBank(forwarder, insert, OPEN)).isInstanceOf(GatewayAnswer.Accepted.class);
+        }
+        assertThat(this.appended).isEmpty();
+        assertThat(this.transaction.chosen()).contains(WriteMode.SYNCHRONOUS);
+        assertThat(arrivesInBank(forwarder, "COMMIT", OPEN)).contains(new GatewayAnswer.Deferred());
+
+        assertThat(runsInBank(forwarder, "COMMIT", OPEN)).isEqualTo(new GatewayAnswer.EndsTransaction("COMMIT",
+                new GatewayAnswer.Completed("COMMIT", "")));
+        assertThat(this.appended).singleElement().satisfies(logged -> {
+            assertThat(logged.writes()).hasSize(2);
+            assertThat(logged.answered()).isTrue();
+            assertThat(logged.deadline()).contains(Duration.ofSeconds(30));
+        });
+        assertThat(this.awaitedOutcomes).containsExactly("bank@1 for PT31S");
+        assertThat(this.transaction.held()).isEmpty();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aSynchronousTransactionBlockTheReferenceDiscardedIsRolledBackWithItsSqlState() {
+        final StatementForwarderUseCase forwarder = exclusiveForwarder();
+        this.outcome = Optional.of(new AsynchronousWrites.Outcome(List.of(), Optional.of("23505")));
+        arrivesInBank(forwarder, "INSERT INTO bank.transfers VALUES (1)", OPEN);
+        runsInBank(forwarder, "INSERT INTO bank.transfers VALUES (1)", OPEN);
+        arrivesInBank(forwarder, "COMMIT", OPEN);
+
+        assertThat(runsInBank(forwarder, "COMMIT", OPEN)).isInstanceOfSatisfying(GatewayAnswer.EndsTransaction.class,
+                ends -> {
+                    assertThat(ends.statement()).isEqualTo("ROLLBACK");
+                    assertThat(((GatewayAnswer.Refused) ends.answer()).sqlState()).isEqualTo("23505");
+                });
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aStructureChangeIsLoggedUnchangedAndAnsweredWithItsCommandTag() {
+        final StatementForwarderUseCase forwarder = exclusiveForwarder();
+        this.outcome = Optional.of(new AsynchronousWrites.Outcome(List.of(0L), Optional.empty()));
+        final String create = "CREATE TABLE bank.fees (id INT PRIMARY KEY)";
+
+        assertThat(arrivesInBank(forwarder, create, NONE)).contains(new GatewayAnswer.Deferred());
+        assertThat(runsInBank(forwarder, create, NONE)).isEqualTo(new GatewayAnswer.Completed("CREATE TABLE", ""));
+        assertThat(this.appended).singleElement().satisfies(logged -> {
+            assertThat(logged.writes()).containsExactly(new AsynchronousWrites.Write(create, List.of(),
+                    new java.util.TreeMap<>()));
+            assertThat(logged.answered()).isTrue();
+        });
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aStructureChangeByALoginOutsideTheOwnerRoleIsRefused() {
+        final StatementForwarderUseCase forwarder = exclusiveForwarder();
+        this.mayChangeStructure = Optional.of(false);
+
+        assertThat(arrivesInBank(forwarder, "CREATE TABLE bank.fees (id INT)", NONE)).hasValueSatisfying(answer ->
+                assertThat(answer).isInstanceOfSatisfying(GatewayAnswer.Refused.class, refused -> {
+                    assertThat(refused.sqlState()).isEqualTo("42501");
+                    assertThat(refused.message()).startsWith("E-SGC-172:").contains("teller", "bank");
+                }));
+        this.mayChangeStructure = Optional.empty();
+        assertThat(arrivesInBank(forwarder, "CREATE TABLE bank.fees (id INT)", NONE)).hasValueSatisfying(answer ->
+                assertThat(((GatewayAnswer.Refused) answer).message()).startsWith("E-SGC-173:"));
+        assertThat(this.counted).contains("refused E-SGC-172", "refused E-SGC-173");
+        assertThat(this.appended).isEmpty();
+    }
+
+    @Test
+    void answersTheCommandTagOfAStructureChange() {
+        assertThat(StatementForwarderUseCase.structureTag("create table t (a int)")).isEqualTo("CREATE TABLE");
+        assertThat(StatementForwarderUseCase.structureTag("/* sgc: sync */ CREATE UNIQUE INDEX i ON t (a)"))
+                .isEqualTo("CREATE INDEX");
+        assertThat(StatementForwarderUseCase.structureTag("CREATE OR REPLACE VIEW v AS SELECT 1"))
+                .isEqualTo("CREATE VIEW");
+        assertThat(StatementForwarderUseCase.structureTag("DROP MATERIALIZED VIEW v")).isEqualTo("DROP MATERIALIZED VIEW");
+        assertThat(StatementForwarderUseCase.structureTag("-- x\nALTER TABLE t ADD b int")).isEqualTo("ALTER TABLE");
+        assertThat(StatementForwarderUseCase.structureTag("CREATE")).isEqualTo("CREATE");
+        assertThat(StatementForwarderUseCase.structureTag("TRUNCATE t")).isEqualTo("TRUNCATE");
+        assertThat(StatementForwarderUseCase.structureTag("  ")).isEmpty();
     }
 
     private GatewayAnswer writesSynchronously(final StatementForwarderUseCase forwarder, final String sql) {
@@ -552,13 +677,13 @@ class StatementForwarderUseCaseTest {
     }
 
     @Test
-    void aSynchronousWriteIntoAnExclusiveSchemaInsideATransactionBlockIsNotAvailableYet() {
+    void aSynchronousWriteIntoAnExclusiveSchemaInsideATransactionBlockIsHeldUntilCommit() {
         final StatementForwarderUseCase forwarder = exclusiveForwarder();
-        final StatementForwarderUseCase.Decided decided = forwarder.admit(ClientStatement.unbound(
-                "INSERT INTO bank.transfers VALUES (1)", OPEN), new ClientSession("rewind-bank", "bank"), TELLER,
-                SessionSearchPath.of("bank"), ClientTransaction.none());
-        assertThat(decided.answer()).hasValueSatisfying(refused -> assertThat(((GatewayAnswer.Refused) refused)
-                .message()).startsWith("E-SGC-20:"));
+        assertThat(arrivesInBank(forwarder, "INSERT INTO bank.transfers VALUES (1)", OPEN))
+                .contains(new GatewayAnswer.Deferred());
+        runsInBank(forwarder, "INSERT INTO bank.transfers VALUES (1)", OPEN);
+        assertThat(this.transaction.held()).hasValueSatisfying(held -> assertThat(held.writes()).hasSize(1));
+        assertThat(this.appended).isEmpty();
     }
 
     @Test

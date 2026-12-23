@@ -1,4 +1,3 @@
-@pending
 Feature: exclusive-write-submitter
   Every write and structure change into an exclusive replicable virtual schema is committed to the schema's transaction log first, and the client is answered from its outcome, or, when it asks, once the log holds it.
 
@@ -11,6 +10,7 @@ Feature: exclusive-write-submitter
   @id:scn~statement-intake.exclusive-write-submitter-answers-a-write-from-its-outcome~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Answer a write once the reference applied it, with the same row on every database
     When teller writes "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 10, now())"
     Then teller is answered "INSERT 0 1" after "rewind-bank" applied the write
@@ -20,12 +20,13 @@ Feature: exclusive-write-submitter
   @id:scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Answer an asynchronous write once the log holds it
     When teller writes "/* sgc: async */ INSERT INTO bank.transfers (id, amount, booked_at) VALUES (gen_random_uuid(), 20, now())"
     Then teller is answered with the transaction's ID once the schema's transaction log holds it
     And "rewind-bank" and "rewind-bank-copy" hold the same row soon after
 
-  @id:scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario: Apply a resend under the same idempotency key once
@@ -34,7 +35,7 @@ Feature: exclusive-write-submitter
     Then teller is answered with the first transaction's ID
     And "rewind-bank" and "rewind-bank-copy" each hold the row once
 
-  @id:scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-answers-a-constraint-violation-as-postgresql-does~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario Outline: Answer a constraint violation with PostgreSQL's SQLSTATE, keep no row, and name no value
@@ -53,12 +54,13 @@ Feature: exclusive-write-submitter
   @id:scn~statement-intake.exclusive-write-submitter-runs-a-structure-change-as-the-owner-role~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Run a structure change on every database as the schema's owner role
     When Dana runs "CREATE TABLE bank.notes (id bigint primary key, text text)" through the gateway
     Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
     And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
 
-  @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario: Refuse a write retryably when its outcome is not known by its deadline
@@ -67,7 +69,7 @@ Feature: exclusive-write-submitter
     Then after the write's deadline and one apply attempt teller is refused with a retryable error code that names the transaction's ID
     And the schema's transaction log holds the write, which "rewind-bank" applies once it answers again
 
-  @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-when-object-storage-is-unreachable~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario: Refuse a write retryably when the object storage does not answer, and keep nothing
@@ -76,7 +78,7 @@ Feature: exclusive-write-submitter
     Then teller is refused with a retryable error code and a mitigation that names the object storage
     And neither database and no log holds the write
 
-  @id:scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario: Order the writes of two instances at the same moment once in the log and on every database
@@ -85,7 +87,7 @@ Feature: exclusive-write-submitter
     Then the schema's transaction log holds each write once, in one order
     And "rewind-bank" and "rewind-bank-copy" applied them in that order
 
-  @id:scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1
+  @pending @id:scn~statement-intake.exclusive-write-submitter-starts-a-new-log-after-a-drop~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
   Scenario: Keep the log after a drop, and start a new log with its own identity on a new declaration

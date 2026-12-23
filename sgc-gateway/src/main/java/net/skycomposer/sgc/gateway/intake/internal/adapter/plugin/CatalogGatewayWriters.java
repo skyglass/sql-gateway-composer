@@ -24,6 +24,22 @@ class CatalogGatewayWriters implements GatewayWriters {
 
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     @Override
+    public Optional<Boolean> mayChangeStructure(final String reference, final String login, final String schema) {
+        try {
+            final Optional<ReferenceCatalogs.CatalogSession> opened = this.catalogs.open(reference);
+            if (opened.isEmpty()) {
+                return Optional.empty();
+            }
+            try (ProviderSession session = opened.get().session()) {
+                return Optional.of(opened.get().catalog().changesStructureThroughGateway(session, login, schema));
+            }
+        } catch (final ProviderException _) {
+            return Optional.empty();
+        }
+    }
+
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Override
     public Optional<Boolean> mayWrite(final String reference, final String login, final RelationName table,
             final Set<String> privileges) {
         try {

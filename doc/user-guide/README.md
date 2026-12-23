@@ -242,7 +242,7 @@ its reference database, so nothing needs declaring. A configuration says how the
 | none | goes unchanged to the schema's reference | goes unchanged to the schema's reference |
 | `BUFFERED` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until buffered writes arrive |
 | `REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until replication arrives |
-| `EXCLUSIVE_REPLICABLE` | goes unchanged to the schema's reference | is refused with `E-SGC-20` until the gateway writes the schema's transaction log |
+| `EXCLUSIVE_REPLICABLE` | goes unchanged to the schema's reference | goes into the schema's transaction log and is applied to every database ([Write an exclusive schema](write-an-exclusive-schema.md)) |
 
 ### Schemas need no declaration
 

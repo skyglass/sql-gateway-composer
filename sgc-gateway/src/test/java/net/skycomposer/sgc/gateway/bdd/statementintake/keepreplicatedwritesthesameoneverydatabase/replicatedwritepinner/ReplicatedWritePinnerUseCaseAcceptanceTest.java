@@ -133,6 +133,8 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-what-it-cannot-keep-the-same~1]
     // [at -> scn~statement-intake.replicated-write-pinner-keeps-a-pinnable-write-the-same-on-every-database~1]
     // [at -> scn~statement-intake.replicated-write-pinner-refuses-a-preview-the-write-would-not-pass~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-answers-a-write-from-its-outcome~1]
+    // [at -> scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1]
     @When("{word} writes {string}")
     public void writes(final String who, final String sql) {
         this.refusedBefore = refusedCount(null);
@@ -256,11 +258,19 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
                 .stream().mapToDouble(Counter::count).sum();
     }
 
-    private Answer run(final String who, final String sql) {
+    /**
+     * Runs one statement through the gateway.
+     *
+     * @param who the login, the DBA's or the teller's
+     * @param sql the statement
+     * @return its answer
+     */
+    public Answer run(final String who, final String sql) {
         final Answer ran = new Answer();
         try (Connection session = login(who); Statement statement = session.createStatement()) {
             if (!statement.execute(sql)) {
                 ran.updateCount = statement.getUpdateCount();
+                ran.warning = statement.getWarnings();
             } else {
                 try (ResultSet result = statement.getResultSet()) {
                     while (result.next()) {
@@ -293,7 +303,7 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
      *
      * @return the first value of the last statement's answer, if it answers rows
      */
-    private static String asOwner(final String database, final String... statements) throws SQLException {
+    public static String asOwner(final String database, final String... statements) throws SQLException {
         final PostgreSQLContainer container = SharedTestDatabase.container();
         final Properties login = new Properties();
         login.setProperty("user", TestProtocolConnector.APPLY_USER);
@@ -328,10 +338,31 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         }
     }
 
+    /** @return the answer of the last statement the teller or the DBA wrote */
+    public Answer answer() {
+        return this.answer;
+    }
+
     /** The answer of one statement through the gateway. */
-    private static final class Answer {
+    public static final class Answer {
         private final List<Map<String, String>> rows = new ArrayList<>();
         private SQLException error;
         private int updateCount = -1;
+        private java.sql.SQLWarning warning;
+
+        /** @return the refusal; {@code null} when it was answered */
+        public SQLException error() {
+            return this.error;
+        }
+
+        /** @return the rows the statement changed; -1 when it answered rows */
+        public int updateCount() {
+            return this.updateCount;
+        }
+
+        /** @return the first warning of the answer; {@code null} for none */
+        public java.sql.SQLWarning warning() {
+            return this.warning;
+        }
     }
 }

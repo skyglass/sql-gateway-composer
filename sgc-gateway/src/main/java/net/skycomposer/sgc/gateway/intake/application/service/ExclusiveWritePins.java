@@ -1,5 +1,6 @@
 package net.skycomposer.sgc.gateway.intake.application.service;
 
+import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 import java.util.Map;
 import java.util.Optional;
 
@@ -37,6 +38,19 @@ final class ExclusiveWritePins {
     static Optional<String> exclusiveSchema(final Map<String, SchemaConfiguration> configured) {
         return configured.values().stream().filter(found -> found.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
                 .map(SchemaConfiguration::schema).sorted().findFirst();
+    }
+
+    /**
+     * @param schema  the exclusive replicable virtual schema a structure change names
+     * @param session the session that sends it
+     * @param login   the client's own login
+     * @return the refusal of a structure change the login may not send, which is logged and counted; empty when it may
+     */
+    Optional<Refusal> structureChange(final String schema, final ClientSession session, final String login) {
+        final Optional<PinDecision.Refused> refused = this.rules.structureChangeAuthorized(
+                this.writers.mayChangeStructure(session.reference(), login, schema), login, schema);
+        refused.ifPresent(refusal -> this.refusals.refused(refusal.rule(), session.reference()));
+        return refused.map(PinDecision.Refused::refusal);
     }
 
     /**

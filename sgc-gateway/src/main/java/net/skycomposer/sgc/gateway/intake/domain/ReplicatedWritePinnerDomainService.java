@@ -95,6 +95,34 @@ public final class ReplicatedWritePinnerDomainService {
         return pinned;
     }
 
+    /**
+     * @param mayChange whether the client's login is a member of the schema's owner role, which the gateway's apply
+     *                  takes to change the schema's structure; empty when the database could not be asked
+     * @param login     the client's own login
+     * @param schema    the exclusive replicable virtual schema
+     * @return the refusal of a structure change the login may not send; empty when it may
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    public Optional<PinDecision.Refused> structureChangeAuthorized(final Optional<Boolean> mayChange,
+            final String login, final String schema) {
+        if (mayChange.isEmpty()) {
+            return Optional.of((PinDecision.Refused) refused("E-SGC-173", "08001", start -> start
+                    .message("The gateway cannot ask the reference whether {{login}} may change the structure of "
+                            + "{{schema}}.", login, schema)
+                    .mitigation("Send the statement again; if it keeps failing, check the reference's catalog login.")
+                    .toString()));
+        }
+        if (Boolean.FALSE.equals(mayChange.get())) {
+            return Optional.of((PinDecision.Refused) refused("E-SGC-172", INSUFFICIENT_PRIVILEGE, start -> start
+                    .message("{{login}} may not change the structure of {{schema}} through the gateway: it is no "
+                            + "member of the schema's owner role.", login, schema)
+                    .mitigation("Ask the DBA to make {{login}} a member, without the role's privileges, of the "
+                            + "schema's owner role, as the user guide shows.", login)
+                    .toString()));
+        }
+        return Optional.empty();
+    }
+
     /** @return the refusal by the rule of an error code, with its message and mitigation */
     private static PinDecision refused(final String code, final String sqlState,
             final java.util.function.Function<ErrorMessage.Start, String> text) {

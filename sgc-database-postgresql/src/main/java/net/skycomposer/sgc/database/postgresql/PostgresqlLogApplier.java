@@ -104,6 +104,8 @@ final class PostgresqlLogApplier implements LogApplier {
         private final String positionOf;
         private final String termOf;
         private boolean prepared;
+        /** The schema's owner role, which the writes of the current batch run as; empty to run as the apply login. */
+        private Optional<String> owner = Optional.empty();
         private String conflict = "";
 
         private Session(final Connected connected, final String schema) {
@@ -206,6 +208,7 @@ final class PostgresqlLogApplier implements LogApplier {
                             batch.members().getFirst().position(), "term " + newer)), position, Duration.ZERO);
                 }
                 final long from = read(this.positionOf, batch.schema());
+                this.owner = batch.asOwner() ? Optional.of(owner(batch.schema())) : Optional.empty();
                 final List<MemberApplied> applied = new ArrayList<>();
                 Optional<Stop> stop = Optional.empty();
                 long last = from;
@@ -294,12 +297,18 @@ final class PostgresqlLogApplier implements LogApplier {
                 statement.execute("SAVEPOINT " + MEMBER);
                 try {
                     update("SELECT set_config('search_path', ?, true)", member.searchPath());
+                    if (this.owner.isPresent()) {
+                        statement.execute("SET LOCAL ROLE " + this.owner.get());
+                    }
                     long changedRows = 0;
                     final List<Long> rowCounts = new ArrayList<>(member.writes().size());
                     for (final Write write : member.writes()) {
                         final long changed = write(statement, write);
                         rowCounts.add(changed);
                         changedRows += changed;
+                    }
+                    if (this.owner.isPresent()) {
+                        statement.execute("SET LOCAL ROLE NONE");
                     }
                     statement.execute("RELEASE SAVEPOINT " + MEMBER);
                     return Optional.of(new MemberApplied(member.position(), Outcome.APPLIED, changedRows,
@@ -329,6 +338,23 @@ final class PostgresqlLogApplier implements LogApplier {
                     + "idempotency_key, sqlstate, message, writes) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb) "
                     + "ON CONFLICT DO NOTHING", bufferedSchema, member.position(), member.transactionId(),
                     member.idempotencyKey().orElse(null), state, message, json(member.writes()));
+        }
+
+        /** @return the schema's owner role, quoted as an identifier */
+        private String owner(final String schema) throws SQLException, ProviderException {
+            try (PreparedStatement statement = this.connection.prepareStatement("SELECT pg_catalog.quote_ident("
+                    + "pg_catalog.pg_get_userbyid(nspowner)) FROM pg_catalog.pg_namespace WHERE nspname = ?")) {
+                statement.setString(1, schema);
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) {
+                        throw new ProviderException("3F000", ErrorMessage.error("E-PG-22")
+                                .message("The schema {{schema}} the apply writes as its owner does not exist.", schema)
+                                .mitigation("Create the schema on the database, owned by its owner role, as the user "
+                                        + "guide shows.").toString(), null);
+                    }
+                    return rows.getString(1);
+                }
+            }
         }
 
         private long write(final Statement statement, final Write write) throws SQLException {

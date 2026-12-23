@@ -129,7 +129,7 @@ public final class StatementRouterDomainService {
                 || configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE)
                 .min(Comparator.comparing(SchemaConfiguration::schema))
                 .map(configuration -> configuration.mode() == SchemaMode.EXCLUSIVE_REPLICABLE
-                        && analysis.kind() == StatementKind.WRITE
+                        && (analysis.kind() == StatementKind.WRITE || analysis.kind() == StatementKind.DDL)
                         ? RouteDecision.replicate(reference)
                         : notAvailableYet(Route.REPLICATE, configuration.schema(), reference,
                                 replicationIssue(configuration.mode())))
