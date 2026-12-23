@@ -66,6 +66,20 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     private java.time.Instant refusedAt;
     /** The position the reference had applied once the table was created through the log. */
     private long createdAt = -1;
+    /** The first answer of a write that the scenario resends, and the statement it sent. */
+    private Answer first;
+    private String firstSql;
+    private Answer resent;
+    /** A gateway instance of the scenario's own beside the shared one, which Ben logs in through. */
+    private net.skycomposer.sgc.gateway.intake.internal.adapter.protocol.OwnProtocolInstance second;
+    private final List<SQLException> together = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** The amounts of the two instances' writes, in the order of the schema's transaction log. */
+    private List<String> logOrder;
+    private static final String BEN = "ben";
+    private boolean benCreated;
+    /** The amounts of bank.transfers in the order their transactions committed, and in a batch, were written. */
+    private static final String ORDER_OF_THE_WRITES = "SELECT string_agg(amount::text, ',' ORDER BY "
+            + "xmin::text::bigint, ctid) FROM bank.transfers";
 
     ExclusiveWriteSubmitterUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
             final ExclusiveSchemaDeclarerUseCaseAcceptanceTest declarer, final ApplicationContext application) {
@@ -498,5 +512,131 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
         try (java.util.stream.Stream<Path> files = Files.walk(directory)) {
             return files.filter(Files::isRegularFile).filter(file -> contains(file, text)).findFirst().orElseThrow();
         }
+    }
+
+    @io.cucumber.java.After
+    public void closeTheSecondInstance() {
+        if (this.second != null) {
+            this.second.close();
+            this.second = null;
+        }
+        if (this.benCreated) {
+            this.benCreated = false;
+            this.pinner.dropRole(BEN);
+        }
+    }
+
+    @Given("teller wrote {string}")
+    public void tellerWrote(final String sql) {
+        this.firstSql = sql;
+        this.first = this.pinner.run("teller", sql);
+        assertThat((Throwable) this.first.error()).isNull();
+    }
+
+    // [at -> scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1]
+    @When("teller resends the same transaction with the idempotency key {string}")
+    public void tellerResends(final String key) {
+        assertThat(this.firstSql).contains("key='" + key + "'");
+        this.resent = this.pinner.run("teller", this.firstSql);
+    }
+
+    @Then("teller is answered with the first transaction's ID")
+    public void tellerIsAnsweredWithTheFirstTransactionsId() {
+        assertThat((Throwable) this.resent.error()).isNull();
+        assertThat(transactionIdOf(this.resent)).isEqualTo(transactionIdOf(this.first));
+    }
+
+    @Then("{string} and {string} each hold the row once")
+    public void eachHoldsTheRowOnce(final String reference, final String subscriber) {
+        final String id = this.firstSql.replaceAll("(?s).*VALUES \\('([^']+)'.*", "$1");
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            for (final String database : List.of(reference, subscriber)) {
+                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                        "SELECT count(*) FROM bank.transfers WHERE id = '" + id + "'")).as(database).isEqualTo("1");
+            }
+        });
+        Awaitility.await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+                .pollInterval(Duration.ofMillis(200)).untilAsserted(() -> {
+                    assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(subscriber,
+                            "SELECT count(*) FROM bank.transfers")).isEqualTo("1");
+                });
+        sameRows(reference, subscriber, 1);
+    }
+
+    @Given("teller and Ben are logged in through two gateway instances")
+    public void tellerAndBenAreLoggedInThroughTwoInstances() throws SQLException {
+        this.benCreated = true;
+        this.pinner.createLoginRole(BEN);
+        SharedTestDatabase.applySetup("exclusive-schema-member",
+                java.util.Map.of("OWNER", "bank_writer", "ROLE", BEN, "SET", "FALSE"));
+        this.second = new net.skycomposer.sgc.gateway.intake.internal.adapter.protocol.OwnProtocolInstance(
+                this.application, new net.skycomposer.sgc.gateway.intake.application.service
+                        .ProtocolSessionKeeperUseCase(new net.skycomposer.sgc.gateway.intake.domain.ProtocolSessions(
+                                100, Duration.ofSeconds(10)), java.time.Clock.systemUTC()));
+        try (Connection teller = this.pinner.login("teller"); Connection ben = this.pinner.login(BEN,
+                this.second.port())) {
+            assertThat(teller.isValid(5)).isTrue();
+            assertThat(ben.isValid(5)).isTrue();
+        }
+    }
+
+    // [at -> scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1]
+    @When("both write a transfer into {string} at the same moment")
+    public void bothWriteAtTheSameMoment(final String table) {
+        final java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        final List<java.util.concurrent.CompletableFuture<Void>> writes = List.of(
+                java.util.concurrent.CompletableFuture.runAsync(() -> write(start, "teller", -1, table, 601)),
+                java.util.concurrent.CompletableFuture.runAsync(() -> write(start, BEN, this.second.port(), table,
+                        602)));
+        start.countDown();
+        writes.forEach(java.util.concurrent.CompletableFuture::join);
+    }
+
+    @Then("the schema's transaction log holds each write once, in one order")
+    public void theLogHoldsEachWriteOnce() throws SQLException {
+        assertThat(this.together).isEmpty();
+        // each write is one transaction of the log, which the reference applies in the log's order
+        assertThat(appliedPosition(REFERENCE)).isEqualTo(this.createdAt + 2);
+        this.logOrder = List.of(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(REFERENCE,
+                ORDER_OF_THE_WRITES).split(","));
+        assertThat(this.logOrder).containsExactlyInAnyOrder("601", "602");
+    }
+
+    @Then("{string} and {string} applied them in that order")
+    public void bothAppliedInThatOrder(final String reference, final String subscriber) {
+        final String expected = String.join(",", this.logOrder);
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            for (final String database : List.of(reference, subscriber)) {
+                // each transaction of the log commits on its own or after the ones before it in one batch
+                assertThat(appliedPosition(database)).as(database).isEqualTo(this.createdAt + 2);
+                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, ORDER_OF_THE_WRITES))
+                        .as(database).isEqualTo(expected);
+            }
+        });
+    }
+
+    private void write(final java.util.concurrent.CountDownLatch start, final String who, final int port,
+            final String table, final int amount) {
+        try {
+            start.await();
+            try (Connection session = port < 0 ? this.pinner.login(who) : this.pinner.login(who, port);
+                    java.sql.Statement statement = session.createStatement()) {
+                statement.executeUpdate("INSERT INTO " + table + " (id, amount, booked_at) VALUES "
+                        + "(gen_random_uuid(), " + amount + ", now())");
+            }
+        } catch (final SQLException refused) {
+            this.together.add(refused);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    private static String transactionIdOf(final Answer answer) {
+        assertThat((Throwable) answer.warning()).isNotNull();
+        final java.util.regex.Matcher id = java.util.regex.Pattern.compile("[Tt]ransaction '?([0-9a-f-]{36})")
+                .matcher(answer.warning().getMessage());
+        assertThat(id.find()).as(answer.warning().getMessage()).isTrue();
+        return id.group(1);
     }
 }

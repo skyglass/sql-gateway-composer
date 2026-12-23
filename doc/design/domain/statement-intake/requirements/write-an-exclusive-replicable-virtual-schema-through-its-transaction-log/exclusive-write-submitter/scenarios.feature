@@ -26,11 +26,12 @@ Feature: exclusive-write-submitter
     Then teller is answered with the transaction's ID once the schema's transaction log holds it
     And "rewind-bank" and "rewind-bank-copy" hold the same row soon after
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1
+  @id:scn~statement-intake.exclusive-write-submitter-applies-a-resend-once~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Apply a resend under the same idempotency key once
-    Given teller wrote "/* sgc: async idempotency-key=transfer-7 */ INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('7a0c5f5e-1d1b-4c55-9f43-1e0c6d1d2b77', 70, now())"
+    Given teller wrote "/* sgc: async key='transfer-7' */ INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('7a0c5f5e-1d1b-4c55-9f43-1e0c6d1d2b77', 70, now())"
     When teller resends the same transaction with the idempotency key "transfer-7"
     Then teller is answered with the first transaction's ID
     And "rewind-bank" and "rewind-bank-copy" each hold the row once
@@ -82,9 +83,10 @@ Feature: exclusive-write-submitter
     Then teller is refused with a retryable error code and a mitigation that names the object storage
     And neither database and no log holds the write
 
-  @pending @id:scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1
+  @id:scn~statement-intake.exclusive-write-submitter-orders-writes-of-two-instances~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
   Scenario: Order the writes of two instances at the same moment once in the log and on every database
     Given teller and Ben are logged in through two gateway instances
     When both write a transfer into "bank.transfers" at the same moment

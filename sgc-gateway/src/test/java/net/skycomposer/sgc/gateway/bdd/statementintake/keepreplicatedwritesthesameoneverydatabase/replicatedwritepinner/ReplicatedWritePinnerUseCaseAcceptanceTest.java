@@ -314,6 +314,30 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
      * @param who the login, the DBA's or the teller's
      * @return a session through the gateway on the reference
      */
+    /**
+     * Creates a login role with the scenario's password, which holds nothing.
+     *
+     * @param role the role
+     */
+    public void createLoginRole(final String role) {
+        this.teller.createLoginRole(role);
+    }
+
+    /** @param role a login role the scenario created, which is dropped */
+    public void dropRole(final String role) {
+        this.teller.dropRole(role);
+    }
+
+    /**
+     * @param who  the role that logs in
+     * @param port the port of a gateway instance of the scenario's own
+     * @return the role's connection through that instance, on the reference
+     * @throws SQLException if the gateway or the database refuses the login
+     */
+    public Connection login(final String who, final int port) throws SQLException {
+        return this.teller.throughTheGateway(who, port, REFERENCE);
+    }
+
     public Connection login(final String who) throws SQLException {
         if (SharedTestDatabase.DBA.equals(who)) {
             final Properties login = new Properties();

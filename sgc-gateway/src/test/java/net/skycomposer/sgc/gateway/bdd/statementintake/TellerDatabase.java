@@ -219,6 +219,19 @@ public final class TellerDatabase {
                         + "DROP OWNED BY " + ROLE + "; DROP ROLE " + ROLE + "; END IF; END $$");
     }
 
+    /**
+     * @param role     the role that logs in, with the scenario's password
+     * @param port     the port of the gateway instance
+     * @param database the database the login names, a reference's name
+     * @return the role's connection through that instance
+     * @throws SQLException if the gateway or the database refuses the login
+     */
+    public Connection throughTheGateway(final String role, final int port, final String database)
+            throws SQLException {
+        return DriverManager.getConnection(TestProtocolConnector.jdbcUrl(port, database, ""), login(role,
+                this.password));
+    }
+
     private static Properties login(final String role, final String password) {
         final Properties login = new Properties();
         login.setProperty("user", role);
