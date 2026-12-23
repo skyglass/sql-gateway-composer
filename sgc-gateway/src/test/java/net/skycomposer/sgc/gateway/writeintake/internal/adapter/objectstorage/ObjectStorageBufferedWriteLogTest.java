@@ -137,6 +137,24 @@ class ObjectStorageBufferedWriteLogTest {
         }
     }
 
+    // [utest -> dsn~buffered-asynchronous-writes~1]
+    @Test
+    void closingWritesThePendingBatchAtOnceWithoutWaitingForTheFlushInterval(@TempDir final Path bucket) {
+        final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final OneProcessGroup group = new OneProcessGroup("gw-1", List.of(positions), new AtomicLong());
+        final CompletableFuture<BufferAcceptance> pending;
+        final long started = System.nanoTime();
+        try (ObjectStorageBufferedWriteLog log = log(storage, group, positions, Duration.ofHours(1), 1_000_000)) {
+            pending = log.append(transaction("transfers", null));
+            assertThat(pending).isNotDone();
+        }
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        assertThat(pending).isCompleted();
+        assertThat(storage.list("intake/")).hasSize(1);
+    }
+
     @Test
     void writesABatchAtOnceWhenItReachesTheFlushSize(@TempDir final Path bucket) {
         final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);

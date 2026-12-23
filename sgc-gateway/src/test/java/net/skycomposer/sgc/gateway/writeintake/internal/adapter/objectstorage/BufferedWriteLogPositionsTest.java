@@ -684,4 +684,27 @@ class BufferedWriteLogPositionsTest {
         positions.removed("intake/gw-1/1/1");
         assertThat(positions.digest("intake/gw-1/1/1")).isEmpty();
     }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void changesNothingWhenTheEntryThatEndsOrHaltsALogIsDeliveredAgain() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, batch("intake/gw-1/1/1", declared("t-1", null, "log-1")));
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-2", null, "log-2")));
+        final BufferedWriteLogPositions.Halt halt = new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 2,
+                "intake/gw-1/1/2", "missing");
+        final BufferedWriteLogHalts halts = new BufferedWriteLogHalts(positions);
+        final BufferedWriteLogEnds ends = new BufferedWriteLogEnds(positions);
+
+        halts.apply(3, BufferedWriteLogHalts.entry(halt, false));
+        final byte[] halted = positions.snapshot();
+        halts.apply(4, BufferedWriteLogHalts.entry(halt, false));
+        assertThat(positions.snapshot()).as("a halt delivered again").isEqualTo(halted);
+
+        final byte[] end = BufferedWriteLogEnds.entry("rewind-bank", "bank", "log-1", 1_000);
+        ends.apply(5, end);
+        final byte[] ended = positions.snapshot();
+        ends.apply(6, end);
+        assertThat(positions.snapshot()).as("an end delivered again").isEqualTo(ended);
+    }
 }
