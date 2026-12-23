@@ -112,14 +112,14 @@ Feature: buffered-batch-applier
     And the gateway logs one warning "W-SGC-178" with a mitigation that names schema "transfers"
     And once the apply goes on and the deposit 46 is applied, the age of schema "transfers" is 0
 
-  @pending
   @id:scn~log-apply.buffered-batch-applier-keeps-its-session-for-the-leaders-term~1
   # Covers: req~apply-buffered-writes-in-batches~2
   # Covers: uc~log-apply.buffered-batch-applier~1
-  Scenario: Keep one apply session and the applied position for the leader's term, and read them again after a change
-    When the teller sends asynchronous deposits through the gateway in three apply runs
-    Then the apply opened one session to "rewind-bank" for the three runs and read the applied position once
-    And after another instance becomes the leader, its apply opens its own session and reads the position again
+  # Needs: at
+  Scenario: Keep one apply session for the leader's term, and open a new one after the session is lost
+    When the teller sends the asynchronous deposits 47, 48, and 49 through the gateway, one apply run each
+    Then the apply used one session to "rewind-bank" for the three runs
+    And after the DBA ends that session, the apply opens a new one and applies the deposit 50
 
   @pending
   @id:scn~log-apply.buffered-batch-applier-loses-nothing-in-a-crash~1

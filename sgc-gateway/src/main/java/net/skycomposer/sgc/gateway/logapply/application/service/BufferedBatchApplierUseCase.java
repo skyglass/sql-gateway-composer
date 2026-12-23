@@ -40,7 +40,7 @@ import net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline;
  * (ADR-154).
  */
 @ApplicationService
-public class BufferedBatchApplierUseCase {
+public class BufferedBatchApplierUseCase implements AutoCloseable {
     private static final System.Logger LOGGER = System.getLogger(BufferedBatchApplierUseCase.class.getName());
     /** The default of {@code sgc.gateway.buffer.apply.unapplied-age-limit}. */
     public static final Duration DEFAULT_UNAPPLIED_AGE_LIMIT = Duration.ofMinutes(5);
@@ -61,6 +61,8 @@ public class BufferedBatchApplierUseCase {
     private final LongSupplier nanoTime;
     private final java.time.Clock clock = java.time.Clock.systemUTC();
     private final UnappliedEntryAgeDomainService ages;
+    /** The session to each database held for the leader's term; the fence of every batch still decides. */
+    private final Map<String, HeldSession> sessions = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastRegistrationCheck;
     private boolean registrationsChecked;
 
@@ -249,19 +251,67 @@ public class BufferedBatchApplierUseCase {
     private void applyDatabase(final String database, final List<SchemaLog> logs,
             final Map<String, List<String>> exclusive, final Tally tally) {
         try {
-            final Optional<LogApplier.ApplySession> opened = this.appliers.open(database);
-            if (opened.isPresent()) {
-                try (LogApplier.ApplySession session = opened.get()) {
-                    for (final SchemaLog schemaLog : logs) {
-                        if (!tally.fenced) {
-                            applySchema(session, database, schemaLog, isExclusive(schemaLog, exclusive), tally);
-                        }
+            final Optional<HeldSession> holding = held(database, this.term.getAsLong());
+            if (holding.isPresent()) {
+                for (final SchemaLog schemaLog : logs) {
+                    if (!tally.fenced) {
+                        applySchema(holding.get(), database, schemaLog, isExclusive(schemaLog, exclusive), tally);
                     }
+                }
+                if (tally.fenced) {
+                    release(database);
                 }
             }
         } catch (final ProviderException | RuntimeException failure) {
+            release(database);
             failed(database, failure, tally);
         }
+    }
+
+    /**
+     * @return the session to the database held for the leader's term, opened and kept when none is held or the held one
+     *         is of an earlier term; empty when the database has no apply
+     */
+    // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    private Optional<HeldSession> held(final String database, final long currentTerm) throws ProviderException {
+        final HeldSession holding = this.sessions.get(database);
+        if (holding != null && holding.term() == currentTerm) {
+            return Optional.of(holding);
+        }
+        release(database);
+        final Optional<HeldSession> opened = this.appliers.open(database)
+                .map(session -> new HeldSession(currentTerm, session, new java.util.HashMap<>()));
+        opened.ifPresent(session -> this.sessions.put(database, session));
+        return opened;
+    }
+
+    /** Closes the session held to the database, so the next run opens a new one and reads the positions again. */
+    private void release(final String database) {
+        final HeldSession holding = this.sessions.remove(database);
+        if (holding != null) {
+            closeQuietly(holding.session());
+        }
+    }
+
+    private static void closeQuietly(final LogApplier.ApplySession session) {
+        try {
+            session.close();
+        } catch (final Exception closing) {
+            LOGGER.log(System.Logger.Level.DEBUG, "An apply session did not close cleanly.", closing);
+        }
+    }
+
+    /** Closes every session held for the leader's term. */
+    @Override
+    public void close() {
+        new ArrayList<>(this.sessions.keySet()).forEach(this::release);
+    }
+
+    /**
+     * A database's apply session kept for one leader's term, with the applied position of each schema it read in that
+     * term and moved on since.
+     */
+    private record HeldSession(long term, LogApplier.ApplySession session, Map<String, Long> positions) {
     }
 
     /**
@@ -348,12 +398,14 @@ public class BufferedBatchApplierUseCase {
         }
     }
 
-    private void applySchema(final LogApplier.ApplySession session, final String database,
+    private void applySchema(final HeldSession holding, final String database,
             final SchemaLog schemaLog, final boolean exclusive, final Tally tally) throws ProviderException {
+        final LogApplier.ApplySession session = holding.session();
         final boolean follows = exclusive && !database.equals(schemaLog.reference());
         final SchemaRun run = new SchemaRun(session, database, schemaLog, exclusive, follows,
                 follows ? referenceOutcomes(schemaLog, tally) : Map.of(), tally);
-        long position = session.position(schemaLog.schema());
+        final Long known = holding.positions().get(schemaLog.schema());
+        long position = known != null ? known : session.position(schemaLog.schema());
         int batches = 0;
         List<Logged> unapplied = unapplied(run, position, batches);
         while (!unapplied.isEmpty()) {
@@ -361,6 +413,7 @@ public class BufferedBatchApplierUseCase {
             position = Math.max(position, applied.position());
             unapplied = stopped(applied, tally) ? List.of() : unapplied(run, position, ++batches);
         }
+        holding.positions().put(schemaLog.schema(), position);
         if (exclusive && !tally.fenced) {
             tally.reached.computeIfAbsent(schemaLog, key -> new TreeMap<>()).put(database, position);
             if (database.equals(schemaLog.reference())) {

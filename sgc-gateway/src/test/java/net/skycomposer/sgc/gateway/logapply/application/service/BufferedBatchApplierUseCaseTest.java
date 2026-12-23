@@ -39,6 +39,11 @@ class BufferedBatchApplierUseCaseTest {
     private final InMemoryBufferedRegistrations registrations = new InMemoryBufferedRegistrations();
     private final java.util.Set<String> unusable = new java.util.HashSet<>();
     private final Map<String, java.time.Instant> deadlines = new HashMap<>();
+    private int opened;
+    private int positionReads;
+    private int closed;
+    private long leaderTerm = 7;
+    private boolean failNextApply;
     private Runnable whenAsked = () -> {
         // the log stays as it is
     };
@@ -90,19 +95,25 @@ class BufferedBatchApplierUseCaseTest {
         if (reference.equals("archive")) {
             return Optional.empty();
         }
+        ++this.opened;
         return Optional.of(session(reference));
-    }, () -> 7, new BufferedApplyBatch.Limits(2, 100, 1_000_000), (reference, schema, done, duration) -> ++this.metered,
+    }, () -> this.leaderTerm, new BufferedApplyBatch.Limits(2, 100, 1_000_000), (reference, schema, done, duration) -> ++this.metered,
             this.announced::add, this.registrations);
 
     private LogApplier.ApplySession session(final String reference) {
         return new LogApplier.ApplySession() {
             @Override
             public long position(final String schema) {
+                ++positionReads;
                 return applied.getOrDefault(reference + "/" + schema, 0L);
             }
 
             @Override
-            public BatchApplied apply(final LogApplier.Batch batch) {
+            public BatchApplied apply(final LogApplier.Batch batch) throws ProviderException {
+                if (failNextApply) {
+                    failNextApply = false;
+                    throw new ProviderException("08006", "connection lost", null);
+                }
                 batches.add(batch);
                 if (batches.size() == 2 && stopAtSecondBatch.isPresent()) {
                     return new BatchApplied(List.of(), stopAtSecondBatch, position(batch.schema()), Duration.ZERO);
@@ -140,7 +151,7 @@ class BufferedBatchApplierUseCaseTest {
 
             @Override
             public void close() {
-                // nothing held
+                ++closed;
             }
         };
     }
@@ -454,5 +465,71 @@ class BufferedBatchApplierUseCaseTest {
                         Optional.empty(), List.of(1L), Optional.empty()));
         assertThat(BufferedBatchApplierUseCase.decidedPrefix(logged, decided))
                 .extracting(LoggedAsynchronousWrites.Logged::position).containsExactly(1L);
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void keepsOneSessionForTheLeadersTermAndCommitsEachLaterWriteOnceWithoutReadingThePositionAgain() {
+        for (long last = 1; last <= 3; ++last) {
+            this.lastPositions.put("rewind-bank/transfers", last);
+            this.applier.applyAll();
+        }
+
+        assertThat(this.opened).isEqualTo(1);
+        assertThat(this.positionReads).isEqualTo(1);
+        assertThat(this.batches).hasSize(3).allSatisfy(batch -> assertThat(batch.members()).hasSize(1));
+        assertThat(this.closed).isZero();
+        assertThat(this.applied).containsEntry("rewind-bank/transfers", 3L);
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void opensANewSessionAndReadsThePositionAgainOnceAnotherTermBegins() {
+        this.lastPositions.put("rewind-bank/transfers", 1L);
+        this.applier.applyAll();
+        this.leaderTerm = 8;
+        this.lastPositions.put("rewind-bank/transfers", 2L);
+
+        this.applier.applyAll();
+
+        assertThat(this.opened).isEqualTo(2);
+        assertThat(this.positionReads).isEqualTo(2);
+        assertThat(this.closed).isEqualTo(1);
+        assertThat(this.batches.getLast().term()).isEqualTo(8);
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void closesTheSessionOfAFailedRunAndReadsThePositionAgainInTheNextRun() {
+        this.lastPositions.put("rewind-bank/transfers", 1L);
+        this.applier.applyAll();
+        this.lastPositions.put("rewind-bank/transfers", 2L);
+        this.failNextApply = true;
+
+        final BufferedBatchApplierUseCase.Run failed = this.applier.applyAll();
+        this.applier.applyAll();
+
+        assertThat(failed.failedReferences()).containsExactly("rewind-bank");
+        assertThat(this.opened).isEqualTo(2);
+        assertThat(this.positionReads).isEqualTo(2);
+        assertThat(this.closed).isEqualTo(1);
+        assertThat(this.applied).containsEntry("rewind-bank/transfers", 2L);
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void closesTheSessionOfAFencedRunAndEverySessionItHoldsWhenItCloses() {
+        this.lastPositions.put("rewind-bank/transfers", 5L);
+        this.stopAtSecondBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.FENCED, 2, "fenced"));
+        this.applier.applyAll();
+        final int closedByTheFence = this.closed;
+        this.stopAtSecondBatch = Optional.empty();
+        this.applier.applyAll();
+
+        this.applier.close();
+
+        assertThat(closedByTheFence).isEqualTo(1);
+        assertThat(this.opened).isEqualTo(2);
+        assertThat(this.closed).isEqualTo(2);
     }
 }

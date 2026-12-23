@@ -844,9 +844,13 @@ measured, tagged by reference, schema, and outcome (`committed`, `partly_committ
 `sgc.buffer.apply.batch.duration`, `sgc.buffer.apply.batch.commit`, `sgc.buffer.apply.batch.transactions`, and
 `sgc.buffer.apply.transactions` by outcome (`applied`, `dead_letter`, `already_applied`), and
 `sgc.buffer.apply.oldest-unapplied-age`, the seconds each schema's oldest unapplied transaction has waited since the
-instance group accepted it, 0 when the schema is caught up: alert on it to see a stuck apply before clients ask. Every committed batch also
-leaves a row in the apply schema's table `apply_batch`, in its own commit, so the history of the apply stays in the
-database:
+instance group accepted it, 0 when the schema is caught up: alert on it to see a stuck apply before clients ask.
+
+The leader keeps one session of the apply login to each reference database for its whole term, so a later write costs
+one commit and no new connection; count one connection of the apply login per reference database. After a lost
+connection or a new leader, the next run opens a new session and reads the applied positions again. Every committed
+batch also leaves a row in the apply schema's table `apply_batch`, in its own commit, so the history of the apply stays
+in the database:
 
 ```sql
 SELECT from_position, to_position, applied, dead_letters, changed_rows, stopped_by, applied_at

@@ -3,7 +3,11 @@ package net.skycomposer.sgc.gateway.bdd.logapply.applybufferedwritesinbatches.bu
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +47,7 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
 
     private final org.springframework.core.env.Environment environment;
     private net.skycomposer.sgc.testsupport.CapturedLog warnings;
+    private final List<java.util.Set<Integer>> applySessions = new java.util.ArrayList<>();
 
     BufferedBatchApplierUseCaseAcceptanceTest(final StatementForwarderUseCaseAcceptanceTest forwarder,
             final MeterRegistry registry, final JdbcClient jdbc, final LoggedAsynchronousWrites log,
@@ -422,5 +427,58 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
     private long ageWarnings(final String code, final String schema) {
         return this.warnings.messages().stream().filter(message -> message.startsWith(code + ":")
                 && message.contains(schema) && message.contains("Check that")).count();
+    }
+
+    // [at -> scn~log-apply.buffered-batch-applier-keeps-its-session-for-the-leaders-term~1]
+    @When("the teller sends the asynchronous deposits {int}, {int}, and {int} through the gateway, one apply run each")
+    public void theTellerSendsOneDepositPerApplyRun(final int first, final int second, final int third)
+            throws SQLException {
+        for (final int id : List.of(first, second, third)) {
+            this.fixture.deposit(List.of(id));
+            await().atMost(APPLIED_WITHIN).until(() -> BufferedWriteSteps.rows(TRANSFERS, id) == 1);
+            this.applySessions.add(applySessions());
+        }
+    }
+
+    @Then("the apply used one session to {string} for the three runs")
+    public void theApplyUsedOneSession(final String reference) {
+        assertThat(reference).isEqualTo("rewind-bank");
+        assertThat(this.applySessions).hasSize(3);
+        assertThat(heldThroughout()).as("the apply login's sessions of each run: %s", this.applySessions)
+                .isNotEmpty();
+    }
+
+    @Then("after the DBA ends that session, the apply opens a new one and applies the deposit {int}")
+    public void afterTheSessionEndsTheApplyOpensANewOne(final int id) throws SQLException {
+        final java.util.Set<Integer> held = heldThroughout();
+        try (Connection dba = SharedTestDatabase.asDba(); Statement statement = dba.createStatement()) {
+            for (final int pid : held) {
+                statement.execute("SELECT pg_terminate_backend(" + pid + ")");
+            }
+        }
+        this.fixture.deposit(List.of(id));
+        await().atMost(APPLIED_WITHIN).until(() -> BufferedWriteSteps.rows(TRANSFERS, id) == 1);
+        assertThat(applySessions()).isNotEmpty().doesNotContainAnyElementsOf(held);
+    }
+
+    private java.util.Set<Integer> heldThroughout() {
+        final java.util.Set<Integer> held = new java.util.TreeSet<>(this.applySessions.getFirst());
+        this.applySessions.forEach(held::retainAll);
+        return held;
+    }
+
+    /** @return the process IDs of the apply login's sessions to the reference database */
+    private static java.util.Set<Integer> applySessions() throws SQLException {
+        try (Connection dba = SharedTestDatabase.asDba(); PreparedStatement sessions = dba.prepareStatement(
+                "SELECT pid FROM pg_stat_activity WHERE usename = ? AND datname = current_database()")) {
+            sessions.setString(1, TestProtocolConnector.APPLY_USER);
+            final java.util.Set<Integer> pids = new java.util.TreeSet<>();
+            try (ResultSet found = sessions.executeQuery()) {
+                while (found.next()) {
+                    pids.add(found.getInt(1));
+                }
+            }
+            return pids;
+        }
     }
 }
