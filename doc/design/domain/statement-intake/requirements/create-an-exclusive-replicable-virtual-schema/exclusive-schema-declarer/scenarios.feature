@@ -97,7 +97,7 @@ Feature: exclusive-schema-declarer
     Examples:
       | client | statement                                     | outcome                                                                        |
       | Dana   | CREATE TABLE bank.accounts (id INT PRIMARY KEY) | the statement is refused with error code "E-SGC-20", naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
-      | teller | INSERT INTO bank.accounts VALUES (1)            | the statement is refused with error code "E-SGC-20", naming the route "REPLICATE" and the issue "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql" |
+      | teller | INSERT INTO bank.accounts VALUES (1)            | the statement is refused with SQLSTATE "42501" and error code "E-SGC-166" |
       | teller | SELECT count(*) FROM bank.notes                 | the read passes to "rewind-bank" and answers as PostgreSQL does            |
 
   @id:scn~statement-intake.exclusive-schema-declarer-marks-a-database-deviating-when-another-login-may-write~1
