@@ -2,6 +2,11 @@
 
 ## Considered and not pursued
 
+* From the review of an actor runtime on Kubernetes (maintainer, 2026-12-24): separate stores by their rate of change,
+  secrets kept outside the workload, verified content, and an explicit sync or async durability are already covered
+  (ADR-77, ADR-58, the chained checksum, ADR-149); VM-grade sandboxes do not apply, since the gateway runs no client
+  code.
+
 * **Virtual and external schemas served by the gateway.** Out of scope; reads are the database's own SQL (ADR-83).
 * **An object-relational mapper.** Repositories and DDL are generated at build time from the domain model (ADR-72).
 * **Commands sent as messages to the gateway.** Messages carry events with an expected version; commands stay in the

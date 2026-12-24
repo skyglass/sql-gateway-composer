@@ -17,10 +17,15 @@ Promote the most advanced subscriber when the reference has been unreachable lon
 ## Acceptance Criteria
 
 * The scenarios of `subscriber-promoter` pass; E2E-2 passes.
+* While a subscriber is promoted, the gateway holds a client's statement up to a configured bound and answers it once
+  the new reference answers; past the bound it refuses it with a retryable error code and its mitigation
+  (`publish-a-retry-class-for-every-error-code`). A scenario writes during the promotion, and its answer either succeeds
+  or names the retry (article review, maintainer, 2026-12-24: "confirm").
 
 ## Tasks
 
 - [ ] Write the promotion and the rejoin.
+- [ ] Hold the statements that arrive during a promotion up to their bound, with the setting in the user guide.
 - [ ] Promote ADR-65 to `draft`.
 - [ ] Run the product discovery review before committing a visible change.
 - [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
