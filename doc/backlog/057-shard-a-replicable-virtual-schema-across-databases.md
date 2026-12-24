@@ -41,8 +41,9 @@ than one shard, such as a global analytical query; every other schema stays unsh
 * **Fixed shards first:** the number of shards and their placement are fixed at the declaration; moving or splitting a
   shard, and rebalancing, are a later issue.
 * **Not chosen:** hidden sharding that spreads one global log over the databases, which keeps cross-shard queries but
-  makes every database a part of every transaction; and federated queries across the shards, which need a global
-  model the gateway does not keep. Both trade the isolation the sharding is for.
+  makes every database a part of every transaction; and federated queries across the shards by default, which need a
+  global model the gateway does not keep. Both trade the isolation the sharding is for; a federated read by explicit
+  request is researched in `research-federated-queries-over-the-shards-of-a-sharded-schema`.
 
 ## Scope
 
