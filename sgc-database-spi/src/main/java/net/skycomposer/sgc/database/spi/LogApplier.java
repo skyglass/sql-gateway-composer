@@ -70,6 +70,18 @@ public interface LogApplier {
             return List.of();
         }
 
+        /**
+         * @param schema        the schema whose log the transaction is in
+         * @param transactionId the transaction's ID
+         * @return the transaction as this database kept it as a dead letter, with its writes and their values; empty
+         *         when the database kept no dead letter of it
+         * @throws ProviderException when the database cannot answer
+         */
+        default java.util.Optional<Member> deadLetter(final String schema, final String transactionId)
+                throws ProviderException {
+            return java.util.Optional.empty();
+        }
+
         @Override
         void close();
     }

@@ -1,6 +1,7 @@
 /*
  * The gateway's own statements (ADR-66), recognized before a statement reaches any database plugin, and the same for
- * every database: they list the declarations and registrations, show the outcome of an asynchronous transaction, and
+ * every database: they list the declarations and registrations, show the outcome of an asynchronous transaction,
+ * retry a dead letter of the transaction log, and
  * recognize the removed declaration statements only
  * to refuse them, since a schema needs no declaration (ADR-173); they submit, follow, fetch, and cancel long reads with
  * the functions of the schema sgc (ADR-144); they declare and end exclusive replicable virtual schemas (ADR-154).
@@ -11,7 +12,8 @@ grammar GatewayStatements;
 options { caseInsensitive = true; }
 
 statement
-    : (createSchema | dropSchema | createExclusive | dropExclusive | showSchemas | showOutcome | submitQuery
+    : (createSchema | dropSchema | createExclusive | dropExclusive | showSchemas | showOutcome | retryDeadLetter
+      | submitQuery
       | queryStatus | queryResult | cancelQuery)
       SEMI? EOF
     ;
@@ -45,6 +47,10 @@ showSchemas
 
 showOutcome
     : SHOW GATEWAY OUTCOME asked=STRING (WAIT duration=STRING)?
+    ;
+
+retryDeadLetter
+    : RETRY GATEWAY DEAD LETTER transactionId=STRING
     ;
 
 submitQuery
@@ -85,6 +91,9 @@ SCHEMA  : 'SCHEMA';
 USING   : 'USING';
 OUTCOME : 'OUTCOME';
 WAIT    : 'WAIT';
+RETRY   : 'RETRY';
+DEAD    : 'DEAD';
+LETTER  : 'LETTER';
 AT      : 'AT';
 SELECT  : 'SELECT';
 FROM    : 'FROM';

@@ -25,6 +25,8 @@ import net.skycomposer.sgc.gateway.writeintake.domain.RecordedOutcome;
 class AsynchronousOutcomeReporterUseCaseTest {
     private static final KnownTransaction PAY_1 = new KnownTransaction("rewind-bank", "transfers", 3, "t-1",
             Optional.of("pay-1"), Optional.of("teller"));
+    private static final KnownTransaction RETRY = new KnownTransaction("rewind-bank", "transfers", 9, "t-9",
+            Optional.of("sgc-retry:t-0"), Optional.of("ada"));
     private static final Function<Set<String>, AsynchronousOutcomeReporterUseCase.AskingSession> TELLER =
             schemas -> new AsynchronousOutcomeReporterUseCase.AskingSession("teller", false, schemas);
 
@@ -62,6 +64,9 @@ class AsynchronousOutcomeReporterUseCaseTest {
 
         @Override
         public List<KnownTransaction> known(final String reference, final String asked) {
+            if (RETRY.reference().equals(reference) && RETRY.answers(asked)) {
+                return List.of(RETRY);
+            }
             return PAY_1.reference().equals(reference) && PAY_1.answers(asked) ? List.of(PAY_1) : List.of();
         }
 
@@ -80,6 +85,14 @@ class AsynchronousOutcomeReporterUseCaseTest {
     private static List<AsynchronousOutcome> listed(final OutcomeReport report) {
         assertThat(report).isInstanceOf(OutcomeReport.Listed.class);
         return ((OutcomeReport.Listed) report).outcomes();
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void namesTheRetryOfADeadLetterByItsKey() {
+        assertThat(this.reporter.retriedAs("rewind-bank", "t-0")).contains("t-9");
+        assertThat(this.reporter.retriedAs("rewind-bank", "t-1")).isEmpty();
+        assertThat(this.reporter.retriedAs("other", "t-0")).isEmpty();
     }
 
     // [utest -> dsn~buffered-asynchronous-writes~1]

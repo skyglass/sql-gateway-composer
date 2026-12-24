@@ -91,6 +91,15 @@ class AntlrGatewayStatementParserTest {
     }
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
+    @Test
+    void recognizesTheRetryOfADeadLetter() {
+        assertThat(this.parser.mayBeGatewayStatement("retry gateway dead letter 'tx-1'")).isTrue();
+        assertThat(this.parser.parse("retry gateway dead letter 'tx-''1''';"))
+                .contains(new GatewayStatement.RetryDeadLetter("tx-'1'"));
+        assertThat(this.parser.parse("RETRY GATEWAY DEAD LETTER")).isEmpty();
+    }
+
+    // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @ParameterizedTest
     @ValueSource(strings = { "SELECT 1", "CREATE SCHEMA accounts", "SHOW search_path", "CREATE GATEWAY SCHEMA",
             "CREATE GATEWAY SCHEMA a; SELECT 1", "DROP GATEWAY SCHEMA rewind-bank", "SHOW GATEWAY SCHEMA x",

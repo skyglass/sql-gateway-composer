@@ -333,6 +333,23 @@ copy by hand, the copy's apply of the schema stops before it, keeps no dead lett
 `W-SGC-180` once, naming the database, the schema, the position, and the SQLSTATE. The copy tries the transaction again
 in every apply period: make its rows the same as the reference's, and it applies on by itself.
 
+Once the cause of a dead letter of an exclusive replicable virtual schema is repaired, a login that may write the
+schema retries it by its transaction ID, on a session of the schema's reference:
+
+```sql
+RETRY GATEWAY DEAD LETTER '7a1e…';
+-- WARNING:  W-SGC-182: The dead letter '7a1e…' of schema 'bank' is retried as the transaction '5c2d…', which every
+--           database applies once, in log order; another retry of it adds nothing.
+```
+
+The gateway appends the dead letter's writes, with their values, as a new transaction at the end of the schema's
+transaction log, under the idempotency key `sgc-retry:<transaction ID>`, so a second retry adds nothing and answers the
+first retry's transaction ID. Every database applies the retry like any other transaction; one that fails again is a
+dead letter of its own, and the first dead letter stays as it was. `SHOW GATEWAY OUTCOME '7a1e…'` names the retry in
+its `retried_as` column. The retry's writes are admitted as the login's own writes: a login that may not write the
+schema is refused with the same error as for such a write, and nothing is appended; a transaction ID that is no dead
+letter of the reference is refused with `42704` and `E-SGC-181`. Every retry is logged with the login that ran it.
+
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
 DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's
 transaction log: a write the log holds that no database applied yet is never applied, the log's objects stay in object
@@ -764,12 +781,15 @@ transaction ID of its `W-SGC-96`, on any instance and without a grant on the gat
 
 ```sql
 SHOW GATEWAY OUTCOME 'pay-4711';
---  schema    | position | transaction_id | state       | row_counts | sqlstate | error_code
--- -----------+----------+----------------+-------------+------------+----------+------------
---  transfers |       42 | 3f9c…          | applied     | 1,1        |          |
+--  schema    | position | transaction_id | state       | row_counts | sqlstate | error_code | retried_as
+-- -----------+----------+----------------+-------------+------------+----------+------------+------------
+--  transfers |       42 | 3f9c…          | applied     | 1,1        |          |            |
 SHOW GATEWAY OUTCOME 'pay-4754' WAIT '2 s';
---  transfers |       43 | 7a1e…          | dead letter |            | P0001    | W-SGC-97
+--  transfers |       43 | 7a1e…          | dead letter |            | P0001    | W-SGC-97   |
 ```
+
+* `retried_as` names the transaction ID of a dead letter's retry (`RETRY GATEWAY DEAD LETTER`), and is empty for
+  every other transaction.
 
 * `state` is `buffered` while the transaction waits for the apply, `applied` with the row count of each of its
   statements (`1,0`: the second statement changed no row), and `dead letter` with the SQLSTATE PostgreSQL refused it

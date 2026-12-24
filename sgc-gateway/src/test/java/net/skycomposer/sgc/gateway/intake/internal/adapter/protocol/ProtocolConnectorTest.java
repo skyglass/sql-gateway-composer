@@ -297,7 +297,8 @@ class ProtocolConnectorTest {
                         ? List.of(new DeadLetterNotices.Notice("tx-7", "W-SGC-97: tx-7 is a dead letter"))
                         : List.of(), mock(AsynchronousOutcomes.class), mock(LongReadRunnerUseCase.class),
                 mock(net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase.class),
-                mock(net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.class));
+                mock(net.skycomposer.sgc.gateway.intake.application.service.ReplicatedWritePinnerUseCase.class),
+                mock(net.skycomposer.sgc.gateway.DeadLetterRetries.class));
         assertThat(configured.loginTimeout()).isEqualTo(Duration.ofSeconds(4));
         assertThat(configured.referenceTls().getProtocol()).isEqualTo("TLS");
 

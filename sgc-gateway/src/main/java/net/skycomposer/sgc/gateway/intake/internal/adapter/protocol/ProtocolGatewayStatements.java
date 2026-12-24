@@ -9,6 +9,7 @@ import net.skycomposer.sgc.database.spi.ClientSessionAccess;
 import net.skycomposer.sgc.database.spi.ClientSessionFacts;
 import net.skycomposer.sgc.database.spi.GatewayAnswer;
 import net.skycomposer.sgc.gateway.AsynchronousOutcomes;
+import net.skycomposer.sgc.gateway.DeadLetterRetries;
 import net.skycomposer.sgc.gateway.intake.application.port.GatewayStatementParser;
 import net.skycomposer.sgc.gateway.intake.application.port.SessionAccess;
 import net.skycomposer.sgc.gateway.intake.application.service.ExclusiveSchemaDeclarerUseCase;
@@ -41,12 +42,23 @@ final class ProtocolGatewayStatements {
     private final LongReadRunnerUseCase longReads;
     private final ExclusiveSchemaDeclarerUseCase exclusive;
     private final ReplicatedWritePinnerUseCase pinner;
+    private final DeadLetterRetries retries;
 
     @SuppressWarnings("java:S107") // one use case each
     ProtocolGatewayStatements(final GatewayStatementParser parser, final SchemaDeclarerUseCase declarer,
             final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes,
             final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive,
             final ReplicatedWritePinnerUseCase pinner) {
+        this(parser, declarer, lister, outcomes, longReads, exclusive, pinner, (reference, id, login, writes) ->
+                new GatewayAnswer.Refused("0A000", "This gateway retries no dead letters."));
+    }
+
+    @SuppressWarnings("java:S107") // one use case each
+    ProtocolGatewayStatements(final GatewayStatementParser parser, final SchemaDeclarerUseCase declarer,
+            final SchemaListerUseCase lister, final AsynchronousOutcomes outcomes,
+            final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive,
+            final ReplicatedWritePinnerUseCase pinner, final DeadLetterRetries retries) {
+        this.retries = retries;
         this.exclusive = exclusive;
         this.pinner = pinner;
         this.parser = parser;
@@ -65,7 +77,7 @@ final class ProtocolGatewayStatements {
                     case GatewayStatement.ListDeclarations _ -> COLUMNS;
                     case GatewayStatement.ShowOutcome _ -> AsynchronousOutcomes.COLUMNS;
                     case GatewayStatement.Removed _, GatewayStatement.DeclareExclusive _,
-                            GatewayStatement.EndExclusive _ -> List.<String>of();
+                            GatewayStatement.EndExclusive _, GatewayStatement.RetryDeadLetter _ -> List.<String>of();
                     case GatewayStatement.SubmitQuery _ -> List.of("submit_query");
                     case GatewayStatement.ShowQueryStatus _ -> LongReadRunnerUseCase.STATUS_COLUMNS;
                     case GatewayStatement.FetchQueryResult fetched -> this.longReads.resultColumns(fetched.queryId());
@@ -91,6 +103,9 @@ final class ProtocolGatewayStatements {
                     .orElseGet(() -> new GatewayAnswer.Completed("DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA"));
             case GatewayStatement.ShowOutcome(final String asked, final Optional<String> waitFor) -> this.outcomes
                     .outcome(session.reference(), asked, waitFor, access);
+            case GatewayStatement.RetryDeadLetter(final String transactionId) -> this.retries.retry(
+                    session.reference(), transactionId, access.login().orElseGet(() -> access.facts(java.util.Set.of())
+                            .role()), this.pinner.retryWrites(session, access));
             case final GatewayStatement.SubmitQuery submitted -> this.longReads.submit(submitted, session, access);
             case final GatewayStatement.ShowQueryStatus shown -> this.longReads.status(shown, access);
             case final GatewayStatement.FetchQueryResult fetched -> this.longReads.result(fetched, access);

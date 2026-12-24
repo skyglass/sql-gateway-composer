@@ -20,14 +20,14 @@ import net.skycomposer.sgc.gateway.intake.internal.adapter.antlr.grammar.Gateway
 
 /**
  * The gateway's own grammar, {@code GatewayStatements.g4}, outside any database plugin (ADR-66): a statement that does
- * not start with {@code CREATE}, {@code DROP}, or {@code SHOW} followed by {@code GATEWAY}, or with a {@code SELECT} of
- * a function of the schema {@code sgc}, is not parsed at all, so the client's own SQL costs one pattern match.
+ * not start with {@code CREATE}, {@code DROP}, {@code SHOW}, or {@code RETRY} followed by {@code GATEWAY}, or with a
+ * {@code SELECT} of a function of the schema {@code sgc}, is not parsed at all, so the client's own SQL costs one pattern match.
  */
 @SecondaryAdapter
 @Component
 class AntlrGatewayStatementParser implements GatewayStatementParser {
     private static final Pattern GATEWAY_STATEMENT = Pattern.compile(
-            "(?:CREATE|DROP|SHOW)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
+            "(?:CREATE|DROP|SHOW|RETRY)\\s++GATEWAY\\b|SELECT\\s++(?:\\*\\s*+FROM\\s++)?SGC\\s*+\\.",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern PREVIEW = Pattern.compile("\\s*+/\\*\\s*+sgc:\\s*+preview\\s*+\\*/",
             Pattern.CASE_INSENSITIVE);
@@ -105,6 +105,10 @@ class AntlrGatewayStatementParser implements GatewayStatementParser {
         }
         if (parsed.dropExclusive() != null) {
             return Optional.of(new GatewayStatement.EndExclusive(name(parsed.dropExclusive().schema)));
+        }
+        if (parsed.retryDeadLetter() != null) {
+            return Optional.of(new GatewayStatement.RetryDeadLetter(
+                    text(parsed.retryDeadLetter().transactionId.getText())));
         }
         if (parsed.showOutcome() != null) {
             return Optional.of(new GatewayStatement.ShowOutcome(text(parsed.showOutcome().asked.getText()),

@@ -182,6 +182,7 @@ final class PostgresqlLogApplier implements LogApplier {
                         + "PRIMARY KEY (schema_name, to_position))");
                 statement.execute("ALTER TABLE " + this.batches + " ADD COLUMN IF NOT EXISTS unchanged_writes integer "
                         + "NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS outcomes jsonb");
+                statement.execute("ALTER TABLE " + this.deadLetters + " ADD COLUMN IF NOT EXISTS search_path text");
                 update(INSERT_INTO + this.positions + " VALUES (?, 0, 0) ON CONFLICT DO NOTHING", bufferedSchema);
                 final long position = read(this.positionOf, bufferedSchema);
                 this.connection.commit();
@@ -288,6 +289,39 @@ final class PostgresqlLogApplier implements LogApplier {
             }
         }
 
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public Optional<Member> deadLetter(final String bufferedSchema, final String transactionId)
+                throws ProviderException {
+            try (PreparedStatement statement = this.connection.prepareStatement("SELECT d.position, "
+                    + "d.idempotency_key, coalesce(d.search_path, pg_catalog.quote_ident(d.schema_name)), "
+                    + "w.value ->> 'sql', ARRAY(SELECT p.value FROM jsonb_array_elements_text(w.value -> 'parameters') "
+                    + "WITH ORDINALITY AS p(value, n) ORDER BY p.n) FROM " + this.deadLetters + " d, "
+                    + "jsonb_array_elements(d.writes) WITH ORDINALITY AS w(value, n) "
+                    + "WHERE d.schema_name = ? AND d.transaction_id = ? ORDER BY w.n")) {
+                bind(statement, bufferedSchema, transactionId);
+                long position = 0;
+                Optional<String> key = Optional.empty();
+                String searchPath = null;
+                final List<Write> writes = new ArrayList<>();
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        position = result.getLong(1);
+                        key = Optional.ofNullable(result.getString(2));
+                        searchPath = result.getString(3);
+                        writes.add(new Write(result.getString(4),
+                                java.util.Arrays.asList((String[]) result.getArray(5).getArray())));
+                    }
+                }
+                this.connection.commit();
+                return writes.isEmpty() ? Optional.empty()
+                        : Optional.of(new Member(position, transactionId, key, searchPath, writes, Optional.empty()));
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
         private Optional<MemberApplied> applyMember(final Batch batch, final Member member) throws SQLException {
             final String bufferedSchema = batch.schema();
@@ -380,9 +414,9 @@ final class PostgresqlLogApplier implements LogApplier {
         private void keep(final String bufferedSchema, final Member member, final String state, final String message)
                 throws SQLException {
             update(INSERT_INTO + this.deadLetters + " (schema_name, position, transaction_id, "
-                    + "idempotency_key, sqlstate, message, writes) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb) "
+                    + "idempotency_key, sqlstate, message, writes, search_path) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?) "
                     + "ON CONFLICT DO NOTHING", bufferedSchema, member.position(), member.transactionId(),
-                    member.idempotencyKey().orElse(null), state, message, json(member.writes()));
+                    member.idempotencyKey().orElse(null), state, message, json(member.writes()), member.searchPath());
         }
 
         /** @return the schema's owner role, quoted as an identifier */

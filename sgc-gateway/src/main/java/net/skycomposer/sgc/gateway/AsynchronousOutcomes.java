@@ -13,7 +13,7 @@ import net.skycomposer.sgc.database.spi.GatewayAnswer;
 public interface AsynchronousOutcomes {
     /** The columns of the answer. */
     List<String> COLUMNS = List.of("schema", "position", "transaction_id", "state", "row_counts", "sqlstate",
-            "error_code");
+            "error_code", "retried_as");
 
     /**
      * @param reference the reference of the client's session
