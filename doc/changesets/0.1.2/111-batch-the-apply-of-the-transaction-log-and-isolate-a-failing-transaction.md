@@ -1,4 +1,4 @@
-# Batch the Apply of the Transaction Log and Isolate a Failing Transaction
+# GH-111 Batch the Apply of the Transaction Log and Isolate a Failing Transaction
 
 **Milestone:** OS-1
 
@@ -83,14 +83,25 @@ leader's apply (maintainer, 2026-12-24: "confirm all").
 - [x] Add the metric of the oldest unapplied entry's age and its warning, with the limit's setting in the user guide.
 - [x] Fix the 8 Sonar findings left outside GH-108, among them the quoting of the change capture's publication name,
       which did not double an embedded quote (maintainer, 2026-12-23: "fix them in the next pr").
-- [ ] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run the product discovery review before committing a visible change.
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
 
 ## Trace Targets
 
 * req~apply-each-transaction-exactly-once~1
 * req~apply-buffered-writes-in-batches~2
 * dsn~batched-apply-isolates-a-failing-transaction~1
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| Consecutive batchable log transactions are applied in one commit within the limits; the position moves once per batch, to the last committed member, with the fence check | `PostgresqlLogApplierSessionTest.appliesEachMemberInASavepointWithItsSearchPathAndMovesThePositionInTheCommit`; `BufferedBatchApplierUseCaseTest` (24 tests, among them `keepsOneSessionForTheLeadersTermAndCommitsEachLaterWriteOnceWithoutReadingThePositionAgain` and `closesTheSessionOfAFencedRunAndEverySessionItHoldsWhenItCloses`); `scn~log-apply.exactly-once-applier-records-a-run-after-a-crash~1` (the recorded batches cover transfers 11 to 15 once, with no gap); the demo slice's `scn~log-apply.buffered-batch-applier-applies-many-transactions-in-one-commit~1` (`Slow`, 200 deposits, in the daily build); `scripts/local-ci.sh --affected` green in 8.6 min (1009 unit tests, 254 scenarios), coverage 92.3% of the 14 changed classes, Grype no vulnerabilities, Sonar 0 issues and 0 hotspots with the quality gate passed | Verified |
+| A data error commits the members before it with no repeat and becomes a dead letter on the reference that every subscriber repeats; a conflict at a later member commits the ones before it and retries from it in the next run, counted in a metric | `scn~log-apply.buffered-batch-applier-dead-letters-a-failing-transaction~1`; the subscriber-applier feature (5 scenarios); `PostgresqlLogApplierSessionTest.aConflictStopsTheBatchAtItsMemberAndCommitsTheOnesBefore`, `aConflictAtTheFirstMemberCommitsNothing`; `MicrometerApplyMetricsTest.measuresEveryBatchByItsOutcomeAndCountsItsTransactionsAndConflicts` | Verified |
+| A log transaction that changes more rows than the changed-row limit is refused at apply like a failing one and named, also inside a batch; the members before it commit | `scn~log-apply.buffered-batch-applier-refuses-a-transaction-over-the-changed-row-limit~1` (`E-PG-23`, SQLSTATE `54000`, deposits 44 and 45 applied); `PostgresqlLogApplierSessionTest.aTransactionOverTheChangedRowLimitIsRolledBackAndKeptAsADeadLetter`; `scn~domain-buffered-apply-batch_refuses-a-changed-row-limit-below-one~1` | Verified |
+| A property test keeps each transaction applied once and in order under batches, failures, conflicts, crashes, and leader changes | `ExclusiveLogApplyPropertyTest` (passes, and since the halt fix of `BufferedWriteLogPositions.committedAfter` without a false `W-SGC-114`); the four exactly-once scenarios (`exactly-once-applier`, a failed commit, a stopped instance, a former leader, the recorded batches) | Verified |
+| ADR-210 is `draft` with its unit tests | `dsn~batched-apply-isolates-a-failing-transaction~1` `Status: draft`, `Needs: impl, utest, itest`; the trace check passes with no defects | Verified |
+| A metric shows the age of each schema's oldest unapplied entry, and a warning code with a mitigation is logged once it passes a configurable limit | `scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1` (`sgc.buffer.apply.oldest-unapplied-age`, one `W-SGC-178` naming `transfers`, 0 once applied); the three scenarios of `dom~unapplied-entry-age-domain-service~1` (`E-SGC-179` for a limit that is not positive); `MicrometerApplyMetricsTest.reportsTheAgeOfEachSchemasOldestUnappliedTransactionInSeconds`; `ObjectStorageLoggedAsynchronousWritesTest.namesWhenTheInstanceGroupAcceptedTheOldestTransactionItsReferenceHasNotApplied` | Verified |
 
 ## Planning Audit
 
