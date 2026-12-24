@@ -20,6 +20,14 @@
   stay the database's own SQL; adopted instead: the read boundary and freshness contract, a subscriber added by one
   declaration, and stable column identities (maintainer, 2026-12-23: "confirm all").
 
+## Decided: the gap review of GH-113 (2026-12-24)
+
+* The reference's exclusions outlive the instance group's outcome
+  window, a follower halts at a failure the reference did not have, a dead letter is retried by appending its writes,
+  and the dead letters have a retention (`keep-a-dead-letter-log-of-the-transaction-logs-apply`); the halt tables and
+  the per-client halt moved to `dead-letter-a-replicated-transaction-and-park-its-key`, and the per-database checksum
+  stays with ADR-80's issue.
+
 ## Reviewed: Microservice Design and Event-Driven Architecture (2026-12-07)
 
 Two chapters of a book on cloud application architecture, confirmed by the maintainer. The client and the gateway are
