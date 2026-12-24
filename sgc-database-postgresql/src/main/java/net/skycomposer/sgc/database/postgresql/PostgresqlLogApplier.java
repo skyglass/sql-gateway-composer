@@ -109,6 +109,7 @@ final class PostgresqlLogApplier implements LogApplier {
         /** The schema's owner role, which the writes of the current batch run as; empty to run as the apply login. */
         private Optional<String> owner = Optional.empty();
         private String conflict = "";
+        private StopKind stopKind = StopKind.CONFLICT;
 
         private Session(final Connected connected, final String schema) {
             this.connected = connected;
@@ -219,9 +220,10 @@ final class PostgresqlLogApplier implements LogApplier {
                         applied.add(new MemberApplied(member.position(), Outcome.ALREADY_APPLIED, 0, Optional.empty(),
                                 Optional.empty()));
                     } else {
+                        this.stopKind = StopKind.CONFLICT;
                         final Optional<MemberApplied> done = applyMember(batch, member);
                         if (done.isEmpty()) {
-                            stop = Optional.of(new Stop(StopKind.CONFLICT, member.position(), this.conflict));
+                            stop = Optional.of(new Stop(this.stopKind, member.position(), this.conflict));
                             break;
                         }
                         applied.add(done.get());
@@ -314,6 +316,9 @@ final class PostgresqlLogApplier implements LogApplier {
                     if (this.owner.isPresent()) {
                         statement.execute("SET LOCAL ROLE NONE");
                     }
+                    if (changedRows > batch.maxChangedRows() && batch.followsReference()) {
+                        return refused(statement, PROGRAM_LIMIT_EXCEEDED);
+                    }
                     if (changedRows > batch.maxChangedRows()) {
                         return Optional.of(overLimit(statement, bufferedSchema, member, changedRows,
                                 batch.maxChangedRows()));
@@ -332,12 +337,29 @@ final class PostgresqlLogApplier implements LogApplier {
                         this.conflict = state + ": " + refused.getMessage();
                         return Optional.empty();
                     }
+                    if (batch.followsReference()) {
+                        this.stopKind = StopKind.REFUSED;
+                        this.conflict = state;
+                        return Optional.empty();
+                    }
                     final String message = Objects.requireNonNullElse(refused.getMessage(), state);
                     keep(bufferedSchema, member, state, message);
                     return Optional.of(new MemberApplied(member.position(), Outcome.DEAD_LETTER, 0,
                             Optional.of(state), Optional.of(message)));
                 }
             }
+        }
+
+        /**
+         * Rolls back a member that a database following its reference refused, which the reference applied: it keeps no
+         * dead letter of its own, and the batch stops at it.
+         */
+        // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+        private Optional<MemberApplied> refused(final Statement statement, final String state) throws SQLException {
+            statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+            this.stopKind = StopKind.REFUSED;
+            this.conflict = state;
+            return Optional.empty();
         }
 
         /** Rolls back a log transaction that changed more rows than the limit and keeps it as a dead letter. */

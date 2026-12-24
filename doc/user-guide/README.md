@@ -326,6 +326,13 @@ storage: a batch that is missing or changed there halts the schema's log at its 
 transaction at or after it, and the readiness is down with `E-SGC-177`, naming the schema, the position, and the object.
 Restore the object from a backup of the object storage, and the log goes on by itself.
 
+Every database applies what the first database it names, the reference, decided: a transaction the reference refused
+is skipped everywhere, and a transaction the reference applied is never skipped on another database. When
+`rewind-bank-copy` refuses a transaction that `rewind-bank` applied, for example because a row was written into the
+copy by hand, the copy's apply of the schema stops before it, keeps no dead letter of its own, and the gateway logs
+`W-SGC-180` once, naming the database, the schema, the position, and the SQLSTATE. The copy tries the transaction again
+in every apply period: make its rows the same as the reference's, and it applies on by itself.
+
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
 DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's
 transaction log: a write the log holds that no database applied yet is never applied, the log's objects stay in object

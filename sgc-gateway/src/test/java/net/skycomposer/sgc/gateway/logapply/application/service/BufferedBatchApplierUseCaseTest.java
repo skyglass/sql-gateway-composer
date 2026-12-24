@@ -26,6 +26,7 @@ class BufferedBatchApplierUseCaseTest {
     private final List<LogApplier.Batch> batches = new ArrayList<>();
     private final List<String> refusedAt = new ArrayList<>();
     private Optional<LogApplier.Stop> stopAtSecondBatch = Optional.empty();
+    private Optional<LogApplier.Stop> stopEveryBatch = Optional.empty();
     private final List<String> unreachable = new ArrayList<>();
     private final List<LogApplier.TransactionOutcome> kept = new ArrayList<>();
     private final List<LogApplier.Member> followed = new ArrayList<>();
@@ -115,6 +116,9 @@ class BufferedBatchApplierUseCaseTest {
                     throw new ProviderException("08006", "connection lost", null);
                 }
                 batches.add(batch);
+                if (stopEveryBatch.isPresent()) {
+                    return new BatchApplied(List.of(), stopEveryBatch, position(batch.schema()), Duration.ZERO);
+                }
                 if (batches.size() == 2 && stopAtSecondBatch.isPresent()) {
                     return new BatchApplied(List.of(), stopAtSecondBatch, position(batch.schema()), Duration.ZERO);
                 }
@@ -238,6 +242,55 @@ class BufferedBatchApplierUseCaseTest {
         final BufferedBatchApplierUseCase.Run fenced = this.applier.applyAll();
         assertThat(fenced.fenced()).isTrue();
         assertThat(this.batches).hasSize(2);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void warnsOncePerPositionOfADatabasesRefusalAndAgainOnceItGotPastIt() {
+        final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(
+                BufferedBatchApplierUseCase.class.getName());
+        final List<String> log = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(final java.util.logging.LogRecord entry) {
+                log.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush() {
+                // nothing is buffered
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        };
+        logger.addHandler(handler);
+        logger.setUseParentHandlers(false);
+        try {
+            this.lastPositions.put("rewind-bank/transfers", 4L);
+            this.stopEveryBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.REFUSED, 1, "23505"));
+            final BufferedBatchApplierUseCase.Run refused = this.applier.applyAll();
+            this.applier.applyAll();
+            assertThat(refused.conflicts()).isZero();
+            assertThat(refusals(log)).singleElement().asString().contains("position 1").contains("'23505'")
+                    .contains("'transfers'").contains("removing a row written there by hand");
+
+            this.stopEveryBatch = Optional.empty();
+            this.applier.applyAll();
+            this.lastPositions.put("rewind-bank/transfers", 6L);
+            this.stopEveryBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.REFUSED, 5, "23505"));
+            this.applier.applyAll();
+            assertThat(refusals(log)).hasSize(2);
+        } finally {
+            logger.removeHandler(handler);
+            logger.setUseParentHandlers(true);
+        }
+    }
+
+    private static List<String> refusals(final List<String> log) {
+        return log.stream().filter(message -> message.startsWith("W-SGC-180:")).toList();
     }
 
     @Test

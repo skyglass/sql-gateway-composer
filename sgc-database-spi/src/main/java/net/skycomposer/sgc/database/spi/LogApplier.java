@@ -85,7 +85,22 @@ public interface LogApplier {
      * @param maxChangedRows the most rows one log transaction may change; one that changes more is kept as a dead
      *                letter, as a failing one is
      */
-    record Batch(String schema, long term, List<Member> members, boolean asOwner, long maxChangedRows) {
+    record Batch(String schema, long term, List<Member> members, boolean asOwner, long maxChangedRows,
+            boolean followsReference) {
+        /**
+         * A batch of a database that decides its members' outcomes itself.
+         *
+         * @param schema         the buffered schema
+         * @param term           the leader's term, the fence
+         * @param members        the log transactions, in position order, at least one
+         * @param asOwner        whether its writes run as the schema's owner role
+         * @param maxChangedRows the most rows one member may change
+         */
+        public Batch(final String schema, final long term, final List<Member> members, final boolean asOwner,
+                final long maxChangedRows) {
+            this(schema, term, members, asOwner, maxChangedRows, false);
+        }
+
         /**
          * A batch whose writes run as the apply login.
          *
@@ -297,7 +312,12 @@ public interface LogApplier {
         /** a conflict ({@code 40001}, {@code 40P01}) at the member; it and the ones after it run again */
         CONFLICT,
         /** a newer leader wrote the schema's position; nothing was committed */
-        FENCED
+        FENCED,
+        /**
+         * a database that follows its reference refused the member, which the reference applied; nothing of it was
+         * kept, and the next run tries it again
+         */
+        REFUSED
     }
 
     /**
@@ -305,7 +325,8 @@ public interface LogApplier {
      *
      * @param kind     why it stopped
      * @param position the member it stopped at, the next run starts there
-     * @param detail   the database's SQLSTATE and message of a conflict, the newer term of a fence
+     * @param detail   the database's SQLSTATE and message of a conflict, the newer term of a fence, the SQLSTATE of a
+     *                 refusal
      */
     record Stop(StopKind kind, long position, String detail) {
         /** Validates the stop. */

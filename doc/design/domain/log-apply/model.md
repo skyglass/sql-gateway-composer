@@ -48,8 +48,8 @@ targets registered later from a baseline.
 * **Reference exclusion** (value object, in the instance group's replicated state and its snapshot): the position of a
   log transaction the reference dead-lettered, kept per log until the dead letter's retention; every follower skips it.
 * **Follower halt** (value object): a database that follows its reference stops before a transaction it fails that the
-  reference applied, with the position, the SQLSTATE, and a warning code; it keeps no dead letter of its own and
-  applies on from the position once an administrator resumes it.
+  reference applied, with the position, the SQLSTATE, and a warning code; it keeps no dead letter of its own, tries
+  the transaction again in every apply period, and applies on by itself once the copy is repaired.
 * **Dead-letter retry** (command `RetryDeadLetter`, `RETRY GATEWAY DEAD LETTER '<transaction ID>'`): appends a dead
   letter's writes as a new log transaction under a key derived from the dead letter's ID, and answers its ID; a
   repeat answers the same ID.
