@@ -27,6 +27,9 @@
   and the dead letters have a retention (`keep-a-dead-letter-log-of-the-transaction-logs-apply`); the halt tables and
   the per-client halt moved to `dead-letter-a-replicated-transaction-and-park-its-key`, and the per-database checksum
   stays with ADR-80's issue.
+* **Stage times of `SHOW GATEWAY OUTCOME`:** moved from GH-113 to `view-the-log-status-and-apply-history`, because
+  the gateway keeps one applied position for all databases of a schema and the stage times need each database's applied
+  position and time in the instance group (maintainer, 2026-12-24: "confirm c").
 
 ## Reviewed: Microservice Design and Event-Driven Architecture (2026-12-07)
 
