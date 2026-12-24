@@ -651,6 +651,20 @@ class BufferedWriteLogPositionsTest {
 
     // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
     @Test
+    void readsNothingAfterAPositionPastTheHaltOfALog() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(declared("t-1", null, "log-1")))
+                .metadata("ab".repeat(32)));
+        positions.apply(2, batch("intake/gw-1/1/2", declared("t-2", null, "log-1")));
+        positions.halted(new BufferedWriteLogPositions.Halt("rewind-bank", "bank", 2, "intake/gw-1/1/2", "missing"),
+                false);
+
+        assertThat(positions.committedAfter("rewind-bank", "bank", 3, 10)).isEmpty();
+        assertThat(positions.committedAfter("rewind-bank", "bank", 2, 10)).isEmpty();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
     void readsNothingAtOrAfterAHaltKeepsItInTheSnapshotAndForgetsItWithTheEndedLog() {
         final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
         positions.apply(1, new IntakeBatch("intake/gw-1/1/1", List.of(declared("t-1", null, "log-1")))
