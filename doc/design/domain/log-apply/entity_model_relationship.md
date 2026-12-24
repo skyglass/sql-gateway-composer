@@ -30,6 +30,13 @@ flowchart LR
         BUFFERED_DEAD_LETTER["BUFFERED_DEAD_LETTER<br/>Transaction + SQLSTATE + Message + Writes"]
         BUFFERED_BATCH_STATISTICS["BUFFERED_BATCH_STATISTICS<br/>Positions + Counts per Committed Batch"]
     end
+    subgraph instance_group_state["the instance group's state"]
+        REFERENCE_EXCLUSION["REFERENCE_EXCLUSION<br/>Value Object (dead-lettered position per log)"]
+    end
+    FOLLOWER_HALT["FOLLOWER_HALT<br/>Value Object (position + SQLSTATE)"]
+    BUFFERED_DEAD_LETTER -- "is excluded by" --> REFERENCE_EXCLUSION
+    REFERENCE_EXCLUSION -. "skipped by every follower" .-> BUFFERED_POSITION
+    BUFFERED_BATCH -- "stops a follower at" --> FOLLOWER_HALT
     BUFFERED_BATCH -- "commits with" --> BUFFERED_POSITION
     BUFFERED_BATCH -- "keeps a refused transaction as" --> BUFFERED_DEAD_LETTER
     BUFFERED_BATCH -- "records in its commit" --> BUFFERED_BATCH_STATISTICS

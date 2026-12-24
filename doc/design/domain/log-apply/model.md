@@ -45,6 +45,16 @@ targets registered later from a baseline.
 * **Buffered dead letter** (entity, a plain table in the reference database until phase 3): a transaction PostgreSQL
   refused at apply, with its ID, idempotency key, session, SQLSTATE, and redacted message, written in the batch's
   transaction; the client sees it as `W-SGC-97` on its next statement of the session.
+* **Reference exclusion** (value object, in the instance group's replicated state and its snapshot): the position of a
+  log transaction the reference dead-lettered, kept per log until the dead letter's retention; every follower skips it.
+* **Follower halt** (value object): a database that follows its reference stops before a transaction it fails that the
+  reference applied, with the position, the SQLSTATE, and a warning code; it keeps no dead letter of its own and
+  applies on from the position once an administrator resumes it.
+* **Dead-letter retry** (command `RetryDeadLetter`, `RETRY GATEWAY DEAD LETTER '<transaction ID>'`): appends a dead
+  letter's writes as a new log transaction under a key derived from the dead letter's ID, and answers its ID; a
+  repeat answers the same ID.
+* **Dead-letter retention** (policy): deletes a dead letter and its exclusion after `sgc.gateway.apply.dead-letter-retention`
+  and counts those past `sgc.gateway.apply.dead-letter-alert-age` in `sgc.apply.dead-letters.overdue`.
 * **Buffered apply position** (entity, a plain table in the reference database until phase 3): the last applied
   position of each buffered schema's log, written in the batch's transaction, so a new leader or a restart continues
   after it and applies each transaction once.
@@ -70,8 +80,15 @@ targets registered later from a baseline.
   contents (replay equivalence, `req~replay-transaction-log~3`).
 * The transaction log is the only writer of replicated tables
   (`req~journal-only-writer~1`).
-* A batch of log transactions is one PostgreSQL transaction with the applied position: a failure rolls back all of it, the
-  log records the failing transaction's exclusion, and the rest is applied again in order.
+* A batch of log transactions is one PostgreSQL transaction with the applied position: a data error rolls back only the
+  failing transaction's savepoint, which becomes a dead letter, and the rest of the batch commits (ADR-210).
+* The reference decides each transaction of an exclusive schema once: a database that follows it applies what the
+  reference applied and skips what it dead-lettered, by the reference's exclusions kept in the instance group's state,
+  however far behind it is; a follower's applied position never passes a transaction the reference applied and it did
+  not (`req~replicate-replicable-schemas-to-subscribers~1`).
+* A dead letter is retried only by a new log transaction at the end of the log, under a key derived from its ID, so a
+  retry is applied once, in log order, on every database (`req~retry-a-dead-letter-of-the-transaction-log~1`).
+* A dead letter and its exclusion are deleted only after the retention (`req~delete-dead-letters-after-their-retention~1`).
 * A subscriber commits a transaction only when its result fingerprint, its row counts and checksum, equals the
   reference's; otherwise it rolls back and blocks the tables the transaction writes. A statement stored
   as rows applies its row changes or key set as stored, and its expected fingerprint comes with the entry.
