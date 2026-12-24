@@ -2,7 +2,8 @@
 
 ## Considered and not pursued
 
-* From the review of an actor runtime on Kubernetes (maintainer, 2026-12-24): separate stores by their rate of change,
+* From the review of an actor runtime on Kubernetes (maintainer, 2026-12-24): releasing an idle session's connection is
+  owned by `serve-many-sessions-with-few-database-connections`, which pools connections per login. Separate stores by their rate of change,
   secrets kept outside the workload, verified content, and an explicit sync or async durability are already covered
   (ADR-77, ADR-58, the chained checksum, ADR-149); VM-grade sandboxes do not apply, since the gateway runs no client
   code.

@@ -27,6 +27,9 @@ error code of the gateway gets one retry class, published with the code (cross-p
 * The user guide lists each code's class and explains the four classes, with an unknown outcome as `look-up`.
 * A scenario shows a client resending a `retry` refusal under the same key once, and looking up the outcome after a
   dropped connection.
+* A password login whose password is an access token is refused with `E-SGC-75` and a mitigation that names the
+  driver's `accessToken` property (cross-project PR handoff at the merge review of GH-111, maintainer, 2026-12-24:
+  "confirm all").
 
 ## Tasks
 
