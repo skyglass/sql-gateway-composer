@@ -87,6 +87,28 @@ Covers:
 
 Needs: scn
 
+### dead-letter-retrier
+
+`uc~log-apply.dead-letter-retrier~1`
+
+Status: proposed
+
+Covers:
+- `act~administrator~1`
+
+Needs: scn
+
+### dead-letter-purger
+
+`uc~log-apply.dead-letter-purger~1`
+
+Status: proposed
+
+Covers:
+- `act~service-instance~1`
+
+Needs: scn
+
 ### target-resumer
 
 `uc~log-apply.target-resumer~1`

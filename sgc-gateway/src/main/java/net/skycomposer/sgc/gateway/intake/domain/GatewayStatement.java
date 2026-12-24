@@ -92,6 +92,20 @@ public sealed interface GatewayStatement {
     }
 
     /**
+     * {@code RETRY GATEWAY DEAD LETTER '<transaction ID>'}: appends a dead letter's writes as a new transaction of its
+     * schema's log.
+     *
+     * @param transactionId the dead letter's transaction ID
+     */
+    @ValueObject
+    record RetryDeadLetter(String transactionId) implements GatewayStatement {
+        /** Validates the statement. */
+        public RetryDeadLetter {
+            Objects.requireNonNull(transactionId, "transactionId");
+        }
+    }
+
+    /**
      * {@code SELECT sgc.submit_query('<read>', '<idempotency key>')} (ADR-144).
      *
      * @param read the client's read

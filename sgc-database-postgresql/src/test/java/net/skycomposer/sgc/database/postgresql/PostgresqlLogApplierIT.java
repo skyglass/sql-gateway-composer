@@ -110,6 +110,19 @@ class PostgresqlLogApplierIT {
         assertThat(single("SELECT from_position || ' ' || to_position || ' ' || applied || ' ' || dead_letters || ' ' "
                 + "|| changed_rows || ' ' || coalesce(stopped_by, '-') FROM " + this.applySchema + ".apply_batch"))
                 .as("the batch's statistics, committed with it").isEqualTo("0 3 2 1 2 -");
+        final LogApplier.Member kept = this.session.deadLetter(this.transfers, member(2, deposit(20, "1"))
+                .transactionId()).orElseThrow();
+        assertThat(kept.position()).isEqualTo(2);
+        assertThat(kept.searchPath()).isEqualTo(member(2, deposit(20, "1")).searchPath());
+        assertThat(kept.writes()).containsExactlyElementsOf(member(2, deposit(20, "1")).writes());
+        assertThat(this.session.deadLetter(this.transfers, "no-such-transaction")).isEmpty();
+        final java.time.Instant past = java.time.Instant.now().minusSeconds(3600);
+        assertThat(this.session.countDeadLetters(this.transfers, past)).isZero();
+        assertThat(this.session.deleteDeadLetters(this.transfers, past)).isEmpty();
+        final java.time.Instant later = java.time.Instant.now().plusSeconds(3600);
+        assertThat(this.session.countDeadLetters(this.transfers, later)).isOne();
+        assertThat(this.session.deleteDeadLetters(this.transfers, later)).containsExactly(2L);
+        assertThat(this.session.countDeadLetters(this.transfers, later)).isZero();
     }
 
     // [itest -> dsn~batched-apply-isolates-a-failing-transaction~1]

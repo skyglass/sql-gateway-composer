@@ -59,13 +59,49 @@ class ReplicatedWritePinnerUseCaseTest {
             return ReplicatedWritePinnerUseCaseTest.this.pinning;
         }
     };
+    private final net.skycomposer.sgc.gateway.AsynchronousWrites writes = mock(
+            net.skycomposer.sgc.gateway.AsynchronousWrites.class);
     private final ReplicatedWritePinnerUseCase pinner = new ReplicatedWritePinnerUseCase(this.grammar,
             this.configurations, (reference, login, table, privileges) -> this.mayWrite,
-            (rule, reference) -> this.refused.add(rule + " on " + reference), this.checks, "rewind-bank");
+            (rule, reference) -> this.refused.add(rule + " on " + reference), this.checks, "rewind-bank",
+            this.writes);
 
     ReplicatedWritePinnerUseCaseTest() {
         when(this.access.login()).thenReturn(Optional.of("teller"));
         when(this.access.settings()).thenReturn(SessionSettings.of(Map.of("TimeZone", "UTC", "DateStyle", "ISO, MDY")));
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void admitsARetrysWritesAsTheAdministratorsOwnAndAppendsThemUnderItsKey() {
+        final org.mockito.ArgumentCaptor<net.skycomposer.sgc.gateway.AsynchronousWrites.AsynchronousTransaction> sent =
+                org.mockito.ArgumentCaptor.forClass(net.skycomposer.sgc.gateway.AsynchronousWrites.AsynchronousTransaction.class);
+        final net.skycomposer.sgc.gateway.AsynchronousWrites.Appended appended =
+                new net.skycomposer.sgc.gateway.AsynchronousWrites.Appended(new GatewayAnswer.Accepted("INSERT 0 0", ""),
+                        Optional.of("tx-9"), 9);
+        when(this.writes.append(sent.capture())).thenReturn(appended);
+        final List<net.skycomposer.sgc.database.spi.LogApplier.Write> retried = List.of(
+                new net.skycomposer.sgc.database.spi.LogApplier.Write("INSERT INTO bank.transfers VALUES ($1)",
+                        List.of("7")));
+
+        assertThat(this.pinner.retryWrites(SESSION, this.access).append("bank", "\"bank\", public", retried,
+                "sgc-retry:tx-4")).isEqualTo(appended);
+
+        assertThat(sent.getValue().idempotencyKey()).contains("sgc-retry:tx-4");
+        assertThat(sent.getValue().role()).isEqualTo("teller");
+        assertThat(sent.getValue().searchPath().schemas()).containsExactly("bank", "public");
+        assertThat(sent.getValue().writes()).extracting(net.skycomposer.sgc.gateway.AsynchronousWrites.Write::sql)
+                .containsExactly("INSERT INTO bank.transfers VALUES ($1)");
+
+        this.mayWrite = Optional.of(false);
+        assertThat(this.pinner.retryWrites(SESSION, this.access).append("bank", "bank", retried, "sgc-retry:tx-4")
+                .answer()).isInstanceOfSatisfying(GatewayAnswer.Refused.class,
+                        refusal -> assertThat(refusal.sqlState()).isEqualTo("42501"));
+        when(this.checks.tooComplex(any())).thenReturn(new GatewayAnswer.Refused("54001", "too complex"));
+        assertThat(this.pinner.retryWrites(SESSION, this.access).append("bank", "bank", List.of(
+                new net.skycomposer.sgc.database.spi.LogApplier.Write("deep", List.of())), "k").answer())
+                .isEqualTo(new GatewayAnswer.Refused("54001", "too complex"));
+        assertThat(ReplicatedWritePinnerUseCase.searchPath("\"a\"\"b\", c")).containsExactly("a\"b", "c");
     }
 
     @Test

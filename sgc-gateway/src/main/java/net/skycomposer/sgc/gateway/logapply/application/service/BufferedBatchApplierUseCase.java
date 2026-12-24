@@ -63,6 +63,8 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
     private final UnappliedEntryAgeDomainService ages;
     /** The session to each database held for the leader's term; the fence of every batch still decides. */
     private final Map<String, HeldSession> sessions = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The position each database's refusal of a schema was warned of, so it is warned once per position. */
+    private final Map<List<String>, Long> warnedRefusals = new java.util.concurrent.ConcurrentHashMap<>();
     private long lastRegistrationCheck;
     private boolean registrationsChecked;
 
@@ -411,7 +413,7 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
         while (!unapplied.isEmpty()) {
             final LogApplier.BatchApplied applied = applyBatch(run, unapplied, position);
             position = Math.max(position, applied.position());
-            unapplied = stopped(applied, tally) ? List.of() : unapplied(run, position, ++batches);
+            unapplied = stopped(run, applied, tally) ? List.of() : unapplied(run, position, ++batches);
         }
         holding.positions().put(schemaLog.schema(), position);
         if (exclusive && !tally.fenced) {
@@ -440,9 +442,32 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
         if (position >= schemaLog.lastPosition() || batches >= MAX_BATCHES_PER_RUN) {
             return List.of();
         }
-        return run.follows() ? decidedPrefix(this.log.afterFromStorage(schemaLog.reference(), schemaLog.schema(),
-                position, this.limits.maxTransactions()), run.decided())
-                : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
+        if (!run.follows()) {
+            return this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
+        }
+        final List<Logged> read = this.log.afterFromStorage(schemaLog.reference(), schemaLog.schema(), position,
+                this.limits.maxTransactions());
+        decideByExclusions(schemaLog, read, run.decided());
+        return decidedPrefix(read, run.decided());
+    }
+
+    /**
+     * Decides each transaction the reference applied up to its applied position by the reference's exclusions alone, so
+     * a follower however far behind never needs an outcome the instance group no longer keeps: excluded is a dead
+     * letter with the reference's SQLSTATE, anything else is applied.
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private void decideByExclusions(final SchemaLog schemaLog, final List<Logged> read,
+            final Map<Long, LogApplier.TransactionOutcome> decided) {
+        final long referenceApplied = this.log.appliedPosition(schemaLog.reference(), schemaLog.schema());
+        final Map<Long, String> exclusions = this.log.exclusions(schemaLog.reference(), schemaLog.schema());
+        for (final Logged logged : read) {
+            if (logged.position() <= referenceApplied) {
+                decided.putIfAbsent(logged.position(), new LogApplier.TransactionOutcome(logged.position(),
+                        logged.transactionId(), logged.idempotencyKey(), List.of(),
+                        Optional.ofNullable(exclusions.get(logged.position()))));
+            }
+        }
     }
 
     /** Applies a batch of the transactions to the database, counts it, and reports a buffered schema's position. */
@@ -456,7 +481,7 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
                 this.term.getAsLong(), batch.members().stream()
                         .map(logged -> run.follows() ? following(logged, run.decided().get(logged.position()))
                                 : member(logged, now))
-                        .toList(), run.exclusive(), this.limits.maxChangedRows()));
+                        .toList(), run.exclusive(), this.limits.maxChangedRows(), run.follows()));
         this.metrics.batch(run.database(), schemaLog.schema(), applied, Duration.ofNanos(System.nanoTime() - started));
         count(run.database(), schemaLog, batch, applied, run.tally());
         if (applied.position() > position && !run.exclusive()) {
@@ -467,17 +492,42 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
     }
 
     /** @return whether the batch stopped the schema's run, by a fence or a conflict */
-    private static boolean stopped(final LogApplier.BatchApplied applied, final Tally tally) {
-        final Optional<LogApplier.StopKind> stopped = applied.stop().map(LogApplier.Stop::kind);
-        if (stopped.isEmpty()) {
+    private boolean stopped(final SchemaRun run, final LogApplier.BatchApplied applied, final Tally tally) {
+        final Optional<LogApplier.Stop> stop = applied.stop();
+        if (stop.isEmpty()) {
+            this.warnedRefusals.remove(List.of(run.database(), run.schemaLog().schema()));
             return false;
         }
-        if (stopped.get() == LogApplier.StopKind.FENCED) {
+        final LogApplier.StopKind stopped = stop.get().kind();
+        if (stopped == LogApplier.StopKind.FENCED) {
             tally.fenced = true;
+        } else if (stopped == LogApplier.StopKind.REFUSED) {
+            warnOfARefusal(run, stop.get());
         } else {
             tally.conflicts++;
         }
         return true;
+    }
+
+    /**
+     * Warns once per position that a database following its reference refused a transaction the reference applied;
+     * its apply of the schema stops there and tries it again in every period, so the databases never differ.
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private void warnOfARefusal(final SchemaRun run, final LogApplier.Stop stop) {
+        final List<String> key = List.of(run.database(), run.schemaLog().schema());
+        if (Long.valueOf(stop.position()).equals(this.warnedRefusals.put(key, stop.position()))) {
+            return;
+        }
+        LOGGER.log(System.Logger.Level.WARNING, ErrorMessage.warning("W-SGC-180")
+                .message("The database {{database}} refused the transaction at position {{position}} of schema "
+                        + "{{schema}} with SQLSTATE {{state}}, which its reference {{reference}} applied; its apply of "
+                        + "the schema stops before it and tries it again in every period.", run.database(),
+                        stop.position(), run.schemaLog().schema(), stop.detail(), run.schemaLog().reference())
+                .mitigation("Make the rows of schema {{schema}} on {{database}} the same as on {{reference}}, for "
+                        + "example by removing a row written there by hand; the apply goes on by itself.",
+                        run.schemaLog().schema(), run.database(), run.schemaLog().reference())
+                .toString());
     }
 
     private void count(final String database, final SchemaLog schemaLog, final BufferedApplyBatch batch,

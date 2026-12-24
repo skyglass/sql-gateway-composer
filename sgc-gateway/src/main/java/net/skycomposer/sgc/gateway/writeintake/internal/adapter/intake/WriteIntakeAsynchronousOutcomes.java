@@ -38,15 +38,17 @@ class WriteIntakeAsynchronousOutcomes implements AsynchronousOutcomes {
             case OutcomeReport.Refused(final String sqlState, final String message) ->
                 new GatewayAnswer.Refused(sqlState, message);
             case OutcomeReport.Listed(final List<AsynchronousOutcome> outcomes) -> new GatewayAnswer.Rows(COLUMNS,
-                    outcomes.stream().map(WriteIntakeAsynchronousOutcomes::row).toList(), "SHOW");
+                    outcomes.stream().map(outcome -> row(outcome, outcome.state() == AsynchronousOutcome.State.DEAD_LETTER
+                            ? this.reporter.retriedAs(reference, outcome.transactionId()) : Optional.empty()))
+                            .toList(), "SHOW");
         };
     }
 
-    private static List<String> row(final AsynchronousOutcome outcome) {
+    private static List<String> row(final AsynchronousOutcome outcome, final Optional<String> retriedAs) {
         return Arrays.asList(outcome.schema(), Long.toString(outcome.position()), outcome.transactionId(),
                 outcome.state().text(),
                 outcome.rowCounts().isEmpty() ? null
                         : outcome.rowCounts().stream().map(String::valueOf).collect(Collectors.joining(",")),
-                outcome.sqlState().orElse(null), outcome.errorCode().orElse(null));
+                outcome.sqlState().orElse(null), outcome.errorCode().orElse(null), retriedAs.orElse(null));
     }
 }

@@ -267,6 +267,42 @@ class PostgresqlLogApplierSessionTest {
         assertThat(this.calls).contains("commit");
     }
 
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerThatRefusesAMemberStopsBeforeItAndKeepsNoDeadLetterOfItsOwn() throws Exception {
+        this.refusals.put("EXECUTE sgc_apply_write(E'2'", new SQLException("duplicate key", "23505"));
+
+        final BatchApplied done = this.session.apply(new Batch("transfers", 9, List.of(member(1, "1"),
+                member(2, "2"), member(3, "3")), false, Long.MAX_VALUE, true));
+
+        assertThat(done.members()).hasSize(1);
+        assertThat(done.stop()).hasValueSatisfying(stop -> {
+            assertThat(stop.kind()).isEqualTo(StopKind.REFUSED);
+            assertThat(stop.position()).isEqualTo(2);
+            assertThat(stop.detail()).isEqualTo("23505");
+        });
+        assertThat(done.position()).isEqualTo(1);
+        assertThat(this.executed).noneMatch(sql -> sql.startsWith("INSERT INTO sgc_apply.dead_letter "));
+        assertThat(this.calls).contains("commit");
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerThatChangesMoreRowsThanTheLimitStopsBeforeTheMember() throws Exception {
+        final Write write = new Write("UPDATE transfer SET note = $1", Arrays.asList("x"));
+        final Member twoWrites = new Member(1, "tx-1", Optional.empty(), "\"transfers\"", List.of(write, write));
+
+        final BatchApplied done = this.session.apply(new Batch("transfers", 9, List.of(twoWrites), false, 1, true));
+
+        assertThat(done.members()).isEmpty();
+        assertThat(done.stop()).hasValueSatisfying(stop -> {
+            assertThat(stop.kind()).isEqualTo(StopKind.REFUSED);
+            assertThat(stop.detail()).isEqualTo("54000");
+        });
+        assertThat(this.executed).contains("ROLLBACK TO SAVEPOINT sgc_apply_member")
+                .noneMatch(sql -> sql.startsWith("INSERT INTO sgc_apply.dead_letter "));
+    }
+
     @Test
     void aConflictAtTheFirstMemberCommitsNothing() throws Exception {
         this.refusals.put("EXECUTE sgc_apply_write(E'1'", new SQLException("could not serialize", "40001"));

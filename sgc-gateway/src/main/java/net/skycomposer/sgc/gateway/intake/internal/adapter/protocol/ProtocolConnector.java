@@ -43,6 +43,7 @@ import net.skycomposer.sgc.database.spi.TokenLogins;
 import net.skycomposer.sgc.database.spi.WireProtocolServer;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.AsynchronousOutcomes;
+import net.skycomposer.sgc.gateway.DeadLetterRetries;
 import net.skycomposer.sgc.gateway.DeadLetterNotices;
 import net.skycomposer.sgc.gateway.ProtocolTls;
 import net.skycomposer.sgc.gateway.SecretReference;
@@ -108,9 +109,9 @@ class ProtocolConnector implements JettyServerCustomizer, ProtocolSession {
             @Value("${sgc.gateway.protocol.idle-timeout:1h}") final Duration idleTimeout,
             final DeadLetterNotices deadLetters, final AsynchronousOutcomes outcomes,
             final LongReadRunnerUseCase longReads, final ExclusiveSchemaDeclarerUseCase exclusive,
-            final ReplicatedWritePinnerUseCase pinner) {
+            final ReplicatedWritePinnerUseCase pinner, final DeadLetterRetries retries) {
         this(opener, forwarder, new ProtocolGatewayStatements(parser, declarer, lister, outcomes, longReads, exclusive,
-                pinner),
+                pinner, retries),
                 tokenLogins, keeper, plugin(database, ServiceLoader.load(WireProtocolServer.class)),
                 ProtocolTls.server(secrets.read(SecretReference.parse(keystore)),
                         secrets.read(SecretReference.parse(keystorePassword))),

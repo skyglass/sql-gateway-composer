@@ -33,6 +33,7 @@ class WriteIntakeAsynchronousOutcomesTest {
     void answersOneRowPerOutcomeWithItsRowCountsAsTextAndAsksTheClientsOwnSession() {
         when(this.access.facts(Set.of("transfers"))).thenReturn(new ClientSessionFacts("teller", false,
                 Set.of("transfers")));
+        when(this.reporter.retriedAs("rewind-bank", "t-2")).thenReturn(Optional.of("t-9"));
         when(this.reporter.report(eq("rewind-bank"), eq("pay-1"), eq(Optional.empty()), any()))
                 .thenAnswer(invocation -> {
                     final Function<Set<String>, AsynchronousOutcomeReporterUseCase.AskingSession> session =
@@ -48,8 +49,9 @@ class WriteIntakeAsynchronousOutcomesTest {
                 });
         assertThat(this.outcomes.outcome("rewind-bank", "pay-1", Optional.empty(), this.access))
                 .isEqualTo(new GatewayAnswer.Rows(AsynchronousOutcomes.COLUMNS, List.of(
-                        Arrays.asList("transfers", "3", "t-1", "applied", "1,0", null, null),
-                        Arrays.asList("transfers", "4", "t-2", "dead letter", null, "23505", "W-SGC-97")), "SHOW"));
+                        Arrays.asList("transfers", "3", "t-1", "applied", "1,0", null, null, null),
+                        Arrays.asList("transfers", "4", "t-2", "dead letter", null, "23505", "W-SGC-97", "t-9")),
+                "SHOW"));
     }
 
     @Test

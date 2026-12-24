@@ -33,6 +33,7 @@ final class PostgresqlLogApplier implements LogApplier {
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final Set<String> CONFLICTS = Set.of("40001", "40P01", LOCK_NOT_AVAILABLE);
     private static final String MEMBER = "sgc_apply_member";
+    private static final String ROLLBACK_MEMBER = "ROLLBACK TO SAVEPOINT " + MEMBER;
     private static final String WRITE = "sgc_apply_write";
     private static final String CREATE_TABLE = "CREATE TABLE IF NOT EXISTS ";
     /** PostgreSQL's SQLSTATE of a limit a statement exceeded, which a transaction over the changed-row limit gets. */
@@ -109,6 +110,7 @@ final class PostgresqlLogApplier implements LogApplier {
         /** The schema's owner role, which the writes of the current batch run as; empty to run as the apply login. */
         private Optional<String> owner = Optional.empty();
         private String conflict = "";
+        private StopKind stopKind = StopKind.CONFLICT;
 
         private Session(final Connected connected, final String schema) {
             this.connected = connected;
@@ -181,6 +183,7 @@ final class PostgresqlLogApplier implements LogApplier {
                         + "PRIMARY KEY (schema_name, to_position))");
                 statement.execute("ALTER TABLE " + this.batches + " ADD COLUMN IF NOT EXISTS unchanged_writes integer "
                         + "NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS outcomes jsonb");
+                statement.execute("ALTER TABLE " + this.deadLetters + " ADD COLUMN IF NOT EXISTS search_path text");
                 update(INSERT_INTO + this.positions + " VALUES (?, 0, 0) ON CONFLICT DO NOTHING", bufferedSchema);
                 final long position = read(this.positionOf, bufferedSchema);
                 this.connection.commit();
@@ -219,9 +222,10 @@ final class PostgresqlLogApplier implements LogApplier {
                         applied.add(new MemberApplied(member.position(), Outcome.ALREADY_APPLIED, 0, Optional.empty(),
                                 Optional.empty()));
                     } else {
+                        this.stopKind = StopKind.CONFLICT;
                         final Optional<MemberApplied> done = applyMember(batch, member);
                         if (done.isEmpty()) {
-                            stop = Optional.of(new Stop(StopKind.CONFLICT, member.position(), this.conflict));
+                            stop = Optional.of(new Stop(this.stopKind, member.position(), this.conflict));
                             break;
                         }
                         applied.add(done.get());
@@ -286,6 +290,79 @@ final class PostgresqlLogApplier implements LogApplier {
             }
         }
 
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public Optional<Member> deadLetter(final String bufferedSchema, final String transactionId)
+                throws ProviderException {
+            try (PreparedStatement statement = this.connection.prepareStatement("SELECT d.position, "
+                    + "d.idempotency_key, coalesce(d.search_path, pg_catalog.quote_ident(d.schema_name)), "
+                    + "w.value ->> 'sql', ARRAY(SELECT p.value FROM jsonb_array_elements_text(w.value -> 'parameters') "
+                    + "WITH ORDINALITY AS p(value, n) ORDER BY p.n) FROM " + this.deadLetters + " d, "
+                    + "jsonb_array_elements(d.writes) WITH ORDINALITY AS w(value, n) "
+                    + "WHERE d.schema_name = ? AND d.transaction_id = ? ORDER BY w.n")) {
+                bind(statement, bufferedSchema, transactionId);
+                long position = 0;
+                Optional<String> key = Optional.empty();
+                String searchPath = null;
+                final List<Write> writes = new ArrayList<>();
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        position = result.getLong(1);
+                        key = Optional.ofNullable(result.getString(2));
+                        searchPath = result.getString(3);
+                        writes.add(new Write(result.getString(4),
+                                java.util.Arrays.asList((String[]) result.getArray(5).getArray())));
+                    }
+                }
+                this.connection.commit();
+                return writes.isEmpty() ? Optional.empty()
+                        : Optional.of(new Member(position, transactionId, key, searchPath, writes, Optional.empty()));
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public List<Long> deleteDeadLetters(final String bufferedSchema, final java.time.Instant before)
+                throws ProviderException {
+            final List<Long> deleted = new ArrayList<>();
+            try (PreparedStatement statement = this.connection.prepareStatement("DELETE FROM " + this.deadLetters
+                    + " WHERE schema_name = ? AND failed_at < ? RETURNING position")) {
+                bind(statement, bufferedSchema, java.sql.Timestamp.from(before));
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        deleted.add(result.getLong(1));
+                    }
+                }
+                this.connection.commit();
+                return deleted;
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public long countDeadLetters(final String bufferedSchema, final java.time.Instant before)
+                throws ProviderException {
+            try (PreparedStatement statement = this.connection.prepareStatement("SELECT count(*) FROM "
+                    + this.deadLetters + " WHERE schema_name = ? AND failed_at < ?")) {
+                bind(statement, bufferedSchema, java.sql.Timestamp.from(before));
+                try (ResultSet result = statement.executeQuery()) {
+                    result.next();
+                    final long count = result.getLong(1);
+                    this.connection.commit();
+                    return count;
+                }
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
         private Optional<MemberApplied> applyMember(final Batch batch, final Member member) throws SQLException {
             final String bufferedSchema = batch.schema();
@@ -314,6 +391,9 @@ final class PostgresqlLogApplier implements LogApplier {
                     if (this.owner.isPresent()) {
                         statement.execute("SET LOCAL ROLE NONE");
                     }
+                    if (changedRows > batch.maxChangedRows() && batch.followsReference()) {
+                        return refused(statement, PROGRAM_LIMIT_EXCEEDED);
+                    }
                     if (changedRows > batch.maxChangedRows()) {
                         return Optional.of(overLimit(statement, bufferedSchema, member, changedRows,
                                 batch.maxChangedRows()));
@@ -326,10 +406,15 @@ final class PostgresqlLogApplier implements LogApplier {
                     if (transientFailure(state)) {
                         throw refused;
                     }
-                    statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+                    statement.execute(ROLLBACK_MEMBER);
                     deallocate(statement);
                     if (CONFLICTS.contains(state)) {
                         this.conflict = state + ": " + refused.getMessage();
+                        return Optional.empty();
+                    }
+                    if (batch.followsReference()) {
+                        this.stopKind = StopKind.REFUSED;
+                        this.conflict = state;
                         return Optional.empty();
                     }
                     final String message = Objects.requireNonNullElse(refused.getMessage(), state);
@@ -340,11 +425,23 @@ final class PostgresqlLogApplier implements LogApplier {
             }
         }
 
+        /**
+         * Rolls back a member that a database following its reference refused, which the reference applied: it keeps no
+         * dead letter of its own, and the batch stops at it.
+         */
+        // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+        private Optional<MemberApplied> refused(final Statement statement, final String state) throws SQLException {
+            statement.execute(ROLLBACK_MEMBER);
+            this.stopKind = StopKind.REFUSED;
+            this.conflict = state;
+            return Optional.empty();
+        }
+
         /** Rolls back a log transaction that changed more rows than the limit and keeps it as a dead letter. */
         // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
         private MemberApplied overLimit(final Statement statement, final String bufferedSchema, final Member member,
                 final long changedRows, final long limit) throws SQLException {
-            statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+            statement.execute(ROLLBACK_MEMBER);
             final String message = ErrorMessage.error("E-PG-23")
                     .message("The transaction changed {{rows}} rows, more than the apply's limit of {{limit}}.",
                             changedRows, limit)
@@ -358,9 +455,9 @@ final class PostgresqlLogApplier implements LogApplier {
         private void keep(final String bufferedSchema, final Member member, final String state, final String message)
                 throws SQLException {
             update(INSERT_INTO + this.deadLetters + " (schema_name, position, transaction_id, "
-                    + "idempotency_key, sqlstate, message, writes) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb) "
+                    + "idempotency_key, sqlstate, message, writes, search_path) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?) "
                     + "ON CONFLICT DO NOTHING", bufferedSchema, member.position(), member.transactionId(),
-                    member.idempotencyKey().orElse(null), state, message, json(member.writes()));
+                    member.idempotencyKey().orElse(null), state, message, json(member.writes()), member.searchPath());
         }
 
         /** @return the schema's owner role, quoted as an identifier */

@@ -67,6 +67,11 @@
   `sgc.gateway.buffer.apply.unapplied-age-limit`. A transaction that changes more rows than
   `sgc.gateway.buffer.apply.max-changed-rows` becomes a dead letter at apply, and a write whose deadline passes while
   its batch waits is never applied late.
+* A dead letter of a transaction log is the same on every database: a copy that was far behind, or restarted, skips
+  exactly what the reference refused, and a copy that fails what the reference applied waits with `W-SGC-180` instead
+  of diverging. A writer of the schema repairs the cause and runs `RETRY GATEWAY DEAD LETTER '<transaction ID>'`,
+  which applies the writes once on every database; `SHOW GATEWAY OUTCOME` names the retry. Dead letters are deleted
+  after `sgc.gateway.apply.dead-letter-retention`, and `sgc.apply.dead-letters.overdue` counts them before that.
 
 ## Features
 
@@ -95,6 +100,7 @@
 * GH-106: Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
 * GH-108: Commit Writes to the Transaction Log and Apply Them to PostgreSQL
 * GH-111: Batch the Apply of the Transaction Log and Isolate a Failing Transaction
+* GH-113: Keep a Dead-Letter Log of the Transaction Log's Apply
 
 ## Bug Fixes
 

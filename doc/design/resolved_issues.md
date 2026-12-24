@@ -20,6 +20,17 @@
   stay the database's own SQL; adopted instead: the read boundary and freshness contract, a subscriber added by one
   declaration, and stable column identities (maintainer, 2026-12-23: "confirm all").
 
+## Decided: the gap review of GH-113 (2026-12-24)
+
+* The reference's exclusions outlive the instance group's outcome
+  window, a follower halts at a failure the reference did not have, a dead letter is retried by appending its writes,
+  and the dead letters have a retention (`keep-a-dead-letter-log-of-the-transaction-logs-apply`); the halt tables and
+  the per-client halt moved to `dead-letter-a-replicated-transaction-and-park-its-key`, and the per-database checksum
+  stays with ADR-80's issue.
+* **Stage times of `SHOW GATEWAY OUTCOME`:** moved from GH-113 to `view-the-log-status-and-apply-history`, because
+  the gateway keeps one applied position for all databases of a schema and the stage times need each database's applied
+  position and time in the instance group (maintainer, 2026-12-24: "confirm c").
+
 ## Reviewed: Microservice Design and Event-Driven Architecture (2026-12-07)
 
 Two chapters of a book on cloud application architecture, confirmed by the maintainer. The client and the gateway are
@@ -566,3 +577,17 @@ The maintainer confirmed every finding ("confirm all"):
   from the objects; a buffered schema chooses the write mode `object-storage` (default) or `replicated` (ADR-149,
   ADR-156's bucket layout, ADR-196, ADR-204). Considered: classic replication between instances, Kafka's `acks=all`,
   which sends every byte across zones; S3 Express One Zone, which keeps the data in one zone.
+
+## Decided: the cross-project handoffs read in GH-113 (2026-12-24)
+
+* **Quoting:** `quote-every-name-the-gateway-writes-into-its-own-sql` quotes every name the gateway writes into its own
+  SQL, binds the values, checks the sources, and checks configured names at start (maintainer: "confirm all").
+* **Sharding:** `shard-a-replicable-virtual-schema-across-databases` refuses an update of the shard key and an undeclared
+  partition, keeps its gauges per shard, and decides copied tables and named placement in its ADR;
+  `research-federated-queries-over-the-shards-of-a-sharded-schema` measures a point read by key as its own class.
+* **Driver:** `keep-the-handshake-of-the-jdbc-driver-reliable-under-many-connections` answers a failing token supplier
+  at reconnect with `08001`.
+* **Stages:** `view-the-log-status-and-apply-history` also shows the instance and the intake batch of a transaction.
+* **Considered and not pursued:** Kubernetes, Helm, and network-policy practices (no Kubernetes installation here);
+  refusing bulk loads with drifted columns (the gateway passes SQL through, and PostgreSQL decides); a declaration of
+  projection rules (beyond OS-1); the client-side ingestion lessons (they hold for the clients).

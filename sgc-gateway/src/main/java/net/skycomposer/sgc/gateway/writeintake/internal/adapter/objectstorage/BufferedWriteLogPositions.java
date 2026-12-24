@@ -57,13 +57,17 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final String ENDED_CHECK = "log-ended";
     /** The kind of the entry that records a batch object the retention removed. */
     static final String REMOVED_KIND = "buffered-write-removed";
-    private static final int SNAPSHOT_FORMAT = 10;
+    /** The kind of an entry that forgets the exclusions of dead letters deleted after their retention. */
+    static final String FORGOTTEN_KIND = "buffered-write-exclusions-forgotten";
+    private static final int SNAPSHOT_FORMAT = 11;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
 
     private final Map<LogId, NavigableMap<Long, Committed>> logs = new HashMap<>();
     private final LinkedHashMap<KeyId, RememberedKey> keys = new LinkedHashMap<>();
     private final LinkedHashMap<OutcomeId, LogApplier.TransactionOutcome> outcomes = new LinkedHashMap<>();
+    /** The SQLSTATE of each transaction a reference kept as a dead letter, by log and position, beyond the outcomes. */
+    private final Map<LogId, TreeMap<Long, String>> exclusions = new HashMap<>();
     private final LinkedHashMap<String, KnownTransaction> transactions = new LinkedHashMap<>();
     private final Map<String, CompletableFuture<List<BufferAcceptance>>> awaited = new ConcurrentHashMap<>();
     private final Map<LogId, Long> lastPositions = new HashMap<>();
@@ -317,6 +321,28 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     }
 
     /**
+     * Forgets the reference's exclusions at the positions of its deleted dead letters, each only once every database
+     * of the log applied past it, so no database that is behind ever loses a decision it still needs.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param positions the positions of the deleted dead letters
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized void forgotten(final String reference, final String schema, final List<Long> positions) {
+        final LogId log = new LogId(reference, schema);
+        final TreeMap<Long, String> excluded = this.exclusions.get(log);
+        if (excluded == null) {
+            return;
+        }
+        final long applied = this.appliedPositions.getOrDefault(log, 0L);
+        positions.stream().filter(position -> position <= applied).forEach(excluded::remove);
+        if (excluded.isEmpty()) {
+            this.exclusions.remove(log);
+        }
+    }
+
+    /**
      * Halts a schema's log at a missing or changed batch object, or lifts its halt at that object, as the instance
      * group committed it; a halt at a later position than the current one changes nothing.
      *
@@ -394,6 +420,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             final List<LogApplier.TransactionOutcome> outcomes) {
         final LogId log = new LogId(reference, schema);
         outcomes.forEach(outcome -> remember(new OutcomeId(log, outcome.position()), outcome));
+        outcomes.forEach(outcome -> outcome.sqlState().ifPresent(state -> this.exclusions
+                .computeIfAbsent(log, key -> new TreeMap<>()).put(outcome.position(), state)));
         this.clock = Math.max(this.clock, time);
         this.appliedPositions.merge(log, position, Math::max);
         this.producers.applied(reference, schema, position);
@@ -623,6 +651,16 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     /**
      * @param reference the schema's reference
      * @param schema    the schema
+     * @return the SQLSTATE of each transaction of the log its reference kept as a dead letter, by position
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized Map<Long, String> exclusions(final String reference, final String schema) {
+        return Map.copyOf(this.exclusions.getOrDefault(new LogId(reference, schema), new TreeMap<>()));
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
      * @return the kept outcomes of the schema's transactions, in position order
      */
     synchronized List<LogApplier.TransactionOutcome> outcomes(final String reference, final String schema) {
@@ -706,6 +744,15 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         for (final Halt halt : this.halts.values()) {
             BufferedWriteLogHalts.writeHalt(out, halt);
         }
+        out.writeInt(this.exclusions.values().stream().mapToInt(Map::size).sum());
+        for (final Map.Entry<LogId, TreeMap<Long, String>> log : this.exclusions.entrySet()) {
+            for (final Map.Entry<Long, String> excluded : log.getValue().entrySet()) {
+                IntakeBatch.writeText(out, log.getKey().reference());
+                IntakeBatch.writeText(out, log.getKey().schema());
+                out.writeLong(excluded.getKey());
+                IntakeBatch.writeText(out, excluded.getValue());
+            }
+        }
     }
 
     private void writeAcceptanceTimes(final DataOutputStream out) throws IOException {
@@ -768,6 +815,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.ended.clear();
         this.digests.clear();
         this.halts.clear();
+        this.exclusions.clear();
         this.producers.clear();
         this.clock = 0;
         this.lastAccepted = 0;
@@ -809,10 +857,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             readAcceptanceTimes(in);
         }
         if (format >= 9) {
-            final int count = in.readInt();
-            for (int number = 0; number < count; ++number) {
-                this.ended.add(IntakeBatch.readText(in));
-            }
+            readEnded(in);
         }
         if (format >= 10) {
             final int count = in.readInt();
@@ -824,6 +869,26 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
                 final Halt halt = BufferedWriteLogHalts.readHalt(in);
                 this.halts.put(new LogId(halt.reference(), halt.schema()), halt);
             }
+        }
+        if (format >= 11) {
+            readExclusions(in);
+        }
+    }
+
+    /** Reads the logs whose registration ended, which format 9 added. */
+    private void readEnded(final DataInputStream in) throws IOException {
+        final int count = in.readInt();
+        for (int number = 0; number < count; ++number) {
+            this.ended.add(IntakeBatch.readText(in));
+        }
+    }
+
+    /** Reads the reference's exclusions of each log, which format 11 added. */
+    private void readExclusions(final DataInputStream in) throws IOException {
+        final int excluded = in.readInt();
+        for (int number = 0; number < excluded; ++number) {
+            final LogId log = new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in));
+            this.exclusions.computeIfAbsent(log, key -> new TreeMap<>()).put(in.readLong(), IntakeBatch.readText(in));
         }
     }
 

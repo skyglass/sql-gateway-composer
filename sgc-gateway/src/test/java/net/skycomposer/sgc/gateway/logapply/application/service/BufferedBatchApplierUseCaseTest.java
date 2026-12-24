@@ -26,6 +26,8 @@ class BufferedBatchApplierUseCaseTest {
     private final List<LogApplier.Batch> batches = new ArrayList<>();
     private final List<String> refusedAt = new ArrayList<>();
     private Optional<LogApplier.Stop> stopAtSecondBatch = Optional.empty();
+    private Optional<LogApplier.Stop> stopEveryBatch = Optional.empty();
+    private final Map<Long, String> excludedByReference = new java.util.HashMap<>();
     private final List<String> unreachable = new ArrayList<>();
     private final List<LogApplier.TransactionOutcome> kept = new ArrayList<>();
     private final List<LogApplier.Member> followed = new ArrayList<>();
@@ -86,6 +88,11 @@ class BufferedBatchApplierUseCaseTest {
         public List<LogApplier.TransactionOutcome> outcomes(final String reference, final String schema) {
             return List.of();
         }
+
+        @Override
+        public Map<Long, String> exclusions(final String reference, final String schema) {
+            return excludedByReference;
+        }
     };
 
     private final BufferedBatchApplierUseCase applier = new BufferedBatchApplierUseCase(this.log, reference -> {
@@ -115,6 +122,9 @@ class BufferedBatchApplierUseCaseTest {
                     throw new ProviderException("08006", "connection lost", null);
                 }
                 batches.add(batch);
+                if (stopEveryBatch.isPresent()) {
+                    return new BatchApplied(List.of(), stopEveryBatch, position(batch.schema()), Duration.ZERO);
+                }
                 if (batches.size() == 2 && stopAtSecondBatch.isPresent()) {
                     return new BatchApplied(List.of(), stopAtSecondBatch, position(batch.schema()), Duration.ZERO);
                 }
@@ -238,6 +248,55 @@ class BufferedBatchApplierUseCaseTest {
         final BufferedBatchApplierUseCase.Run fenced = this.applier.applyAll();
         assertThat(fenced.fenced()).isTrue();
         assertThat(this.batches).hasSize(2);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void warnsOncePerPositionOfADatabasesRefusalAndAgainOnceItGotPastIt() {
+        final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(
+                BufferedBatchApplierUseCase.class.getName());
+        final List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(final java.util.logging.LogRecord entry) {
+                logged.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush() {
+                // nothing is buffered
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        };
+        logger.addHandler(handler);
+        logger.setUseParentHandlers(false);
+        try {
+            this.lastPositions.put("rewind-bank/transfers", 4L);
+            this.stopEveryBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.REFUSED, 1, "23505"));
+            final BufferedBatchApplierUseCase.Run refused = this.applier.applyAll();
+            this.applier.applyAll();
+            assertThat(refused.conflicts()).isZero();
+            assertThat(refusals(logged)).singleElement().asString().contains("position 1").contains("'23505'")
+                    .contains("'transfers'").contains("removing a row written there by hand");
+
+            this.stopEveryBatch = Optional.empty();
+            this.applier.applyAll();
+            this.lastPositions.put("rewind-bank/transfers", 6L);
+            this.stopEveryBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.REFUSED, 5, "23505"));
+            this.applier.applyAll();
+            assertThat(refusals(logged)).hasSize(2);
+        } finally {
+            logger.removeHandler(handler);
+            logger.setUseParentHandlers(true);
+        }
+    }
+
+    private static List<String> refusals(final List<String> logged) {
+        return logged.stream().filter(message -> message.startsWith("W-SGC-180:")).toList();
     }
 
     @Test
@@ -364,6 +423,25 @@ class BufferedBatchApplierUseCaseTest {
         assertThat(run.applied()).isEqualTo(8);
         assertThat(this.reported).containsExactly("rewind-bank/bank@4");
         assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L, 4L);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerDecidesByTheReferencesExclusionsAloneOnceTheOutcomesAreForgotten() {
+        this.lastPositions.put("rewind-bank/bank", 4L);
+        this.applied.put("rewind-bank/bank", 4L);
+        this.groupApplied.put("rewind-bank/bank", 4L);
+        this.excludedByReference.put(2L, "23505");
+
+        exclusiveApplier().applyAll();
+
+        assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 4L);
+        assertThat(this.batches.stream().flatMap(batch -> batch.members().stream()))
+                .extracting(LogApplier.Member::position, member -> member.deadLetter().map(LogApplier.DeadLetter::sqlState))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(1L, Optional.empty()),
+                        org.assertj.core.groups.Tuple.tuple(2L, Optional.of("23505")),
+                        org.assertj.core.groups.Tuple.tuple(3L, Optional.empty()),
+                        org.assertj.core.groups.Tuple.tuple(4L, Optional.empty()));
     }
 
     // [utest -> dsn~exclusive-replicable-virtual-schemas~1]

@@ -109,3 +109,14 @@ Feature: Show the outcome of an asynchronous transaction
     When the teller asks for the outcome with "SHOW GATEWAY OUTCOME 'pay-4758' WAIT '1 s'"
     Then the gateway answers after about 1 second one row with the state "buffered"
     And once the gateway's apply is released, "SHOW GATEWAY OUTCOME 'pay-4758' WAIT '5 s'" answers the state "applied" before 5 seconds
+
+  @pending @id:scn~write-intake.asynchronous-outcome-reporter-shows-the-stages-of-a-transaction~1
+  # Covers: req~write-asynchronously-into-a-buffered-schema~1
+  # Covers: uc~write-intake.asynchronous-outcome-reporter~1
+  Scenario: Show when a transaction was accepted, durable, and applied on each database, and where it waits
+    Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.deposit"
+    And "rewind-bank-copy" does not answer
+    And teller wrote "/* sgc: async key='dep-95' */ INSERT INTO bank.deposit (id, amount) VALUES (95, 10)" through the gateway
+    When the gateway applied the log on "rewind-bank"
+    Then "SHOW GATEWAY OUTCOME 'dep-95'" shows when the instance group accepted it, when it was durable in the log, and when "rewind-bank" applied it
+    And it shows that the transaction waits on "rewind-bank-copy"

@@ -40,6 +40,10 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     private long chunkPosition;
     /** The amount of a transfer of the chunk, unique to the scenario, which finds the chunk's object. */
     private String marker;
+    private net.skycomposer.sgc.testsupport.CapturedLog halts;
+    /** The transfer the DBA inserted into the copy by hand, which the scenario's end removes again; 0 for none. */
+    private int handMade;
+    private boolean refusedDuplicate;
 
     SubscriberApplierUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
             final ExclusiveWriteSubmitterUseCaseAcceptanceTest submitter,
@@ -260,6 +264,172 @@ public class SubscriberApplierUseCaseAcceptanceTest {
         Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(200))
                 .until(() -> logs().halts().isEmpty());
         ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(REFERENCE, subscriber, 3);
+    }
+
+    /** The ID of the transfer with the number, the same on every database, so a copy can hold it by hand. */
+    private static String transfer(final int number) {
+        return String.format("00000000-0000-0000-0000-%012d", number);
+    }
+
+    @Given("the DBA inserted the transfer {int} into {string} of {string} by hand")
+    public void theDbaInsertedTheTransferByHand(final int number, final String table, final String database)
+            throws SQLException {
+        this.halts = net.skycomposer.sgc.testsupport.CapturedLog.of("net.skycomposer");
+        this.handMade = number;
+        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "INSERT INTO " + table
+                + " (id, amount, booked_at) VALUES ('" + transfer(number) + "', " + number + ", now())",
+                "SELECT count(*) FROM " + table);
+    }
+
+    // [at -> scn~replication.subscriber-applier-halts-a-database-at-a-failure-the-reference-did-not-have~1]
+    @When("teller writes the transfers {int}, {int}, and {int} through the gateway")
+    public void tellerWritesTheTransfers(final int first, final int second, final int third) throws SQLException {
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE);
+        for (final int number : List.of(first, second, third)) {
+            final ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written = this.pinner.run(TELLER,
+                    "INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('" + transfer(number) + "', "
+                            + number + ", now())");
+            assertThat((Throwable) written.error()).isNull();
+        }
+    }
+
+    @Then("{string} applies all three")
+    public void itAppliesAllThree(final String database) throws SQLException {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                        "SELECT string_agg(amount::text, ',' ORDER BY amount) FROM bank.transfers"))
+                        .isEqualTo("11,12,13"));
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database)).isEqualTo(this.before + 3);
+    }
+
+    @Then("{string} applies the transfer {int}, keeps no dead letter, and stops before the transfer {int}")
+    public void itStopsBeforeTheTransfer(final String database, final int applied, final int stoppedAt) {
+        assertThat(List.of(applied, stoppedAt)).containsExactly(11, 12);
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                        .isEqualTo(this.before + 1));
+        Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(4))
+                .pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
+                    assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                            .isEqualTo(this.before + 1);
+                    assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                            "SELECT string_agg(amount::text, ',' ORDER BY amount) FROM bank.transfers"))
+                            .isEqualTo("11,12");
+                    assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database, "RESET ROLE",
+                            "SELECT count(*) FROM " + TestProtocolConnector.APPLY_USER
+                                    + ".dead_letter WHERE schema_name = 'bank' AND position > " + this.before))
+                            .isEqualTo("0");
+                });
+    }
+
+    @Then("the gateway logs a warning code naming {string}, schema {string}, the position of the transfer {int}, and SQLSTATE {string}, with its mitigation")
+    public void theGatewayWarnsOfTheHalt(final String database, final String schema, final int number,
+            final String sqlState) {
+        assertThat(number).isEqualTo(12);
+        final long position = this.before + 2;
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).until(() ->
+                haltWarnings(database, schema, position, sqlState) == 1);
+        Awaitility.await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(4))
+                .pollInterval(Duration.ofMillis(250)).until(() -> haltWarnings(database, schema, position, sqlState)
+                        == 1);
+    }
+
+    private long haltWarnings(final String database, final String schema, final long position,
+            final String sqlState) {
+        return this.halts.messages().stream().filter(message -> message.startsWith("W-SGC-180:"))
+                .filter(message -> message.contains("'" + database + "'") && message.contains("'" + schema + "'")
+                        && message.contains("position " + position) && message.contains(sqlState)
+                        && message.contains("removing a row written there by hand"))
+                .count();
+    }
+
+    @Given("teller wrote five transfers through the gateway, and {string} refused the second as a dead letter")
+    public void tellerWroteFiveTransfersAndTheSecondIsRefused(final String reference) throws SQLException {
+        assertThat(reference).isEqualTo(REFERENCE);
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE);
+        for (final int number : List.of(21, 21, 23, 24, 25)) {
+            final ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written = this.pinner.run(TELLER,
+                    "INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('" + transfer(number) + "', "
+                            + number + ", now())");
+            if (this.refusedDuplicate) {
+                assertThat((Throwable) written.error()).isNull();
+            } else if (written.error() != null) {
+                assertThat(written.error().getSQLState()).isEqualTo("23505");
+                this.refusedDuplicate = true;
+            }
+        }
+        assertThat(this.refusedDuplicate).as("the second transfer is refused").isTrue();
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE))
+                        .isEqualTo(this.before + 5));
+    }
+
+    // [at -> scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1]
+    @When("the gateway instances restart from their snapshot, and {string} answers again")
+    public void theInstancesRestartFromTheirSnapshot(final String database) throws SQLException {
+        final net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.BufferedWriteLogPositions
+                positions = this.application.getBean(
+                        net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.BufferedWriteLogPositions
+                                .class);
+        positions.restore(positions.snapshot());
+        this.submitter.answersAgain(database);
+    }
+
+    @Then("{string} applies the other four transfers once, in log order, and skips the second")
+    public void itAppliesTheOtherFour(final String database) {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                    .isEqualTo(this.before + 5);
+            assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                    "SELECT string_agg(amount::text, ',' ORDER BY xmin::text::bigint, amount) FROM bank.transfers"))
+                    .isEqualTo("21,23,24,25");
+        });
+    }
+
+    @Then("{string} holds the same rows as {string}")
+    public void itHoldsTheSameRows(final String database, final String reference) {
+        ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, database, 4);
+    }
+
+    @Given("{string} halted its apply of schema {string} before the transfer {int}")
+    public void itHaltedBeforeTheTransfer(final String database, final String schema, final int number)
+            throws SQLException {
+        assertThat(List.of(database, schema, number)).containsExactly(SUBSCRIBER, "bank", 12);
+        theSchemaIsDeclared(schema, REFERENCE, database, "bank.transfers");
+        theDbaInsertedTheTransferByHand(number, "bank.transfers", database);
+        tellerWritesTheTransfers(11, 12, 13);
+        itAppliesAllThree(REFERENCE);
+        itStopsBeforeTheTransfer(database, 11, number);
+    }
+
+    // [at -> scn~replication.subscriber-applier-resumes-a-halted-database~1]
+    @When("the DBA removes the hand-made transfer {int} from {string}")
+    public void theDbaRemovesTheHandMadeTransfer(final int number, final String database) throws SQLException {
+        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                "DELETE FROM bank.transfers WHERE id = '" + transfer(number) + "'", "SELECT count(*) FROM bank.transfers");
+        this.handMade = 0;
+    }
+
+    @Then("{string} applies the transfers {int} and {int} once, in log order, and holds the same rows as {string}")
+    public void itAppliesOnOnceRepaired(final String database, final int first, final int second,
+            final String reference) {
+        assertThat(List.of(first, second)).containsExactly(12, 13);
+        ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, database, 3);
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                        .isEqualTo(this.before + 3));
+    }
+
+    @io.cucumber.java.After(order = 20_000)
+    public void stopCapturing() throws SQLException {
+        if (this.handMade != 0) {
+            theDbaRemovesTheHandMadeTransfer(this.handMade, SUBSCRIBER);
+            ExclusiveWriteSubmitterUseCaseAcceptanceTest.awaitBothApplied();
+        }
+        if (this.halts != null) {
+            this.halts.close();
+            this.halts = null;
+        }
     }
 
     private net.skycomposer.sgc.gateway.LoggedAsynchronousWrites logs() {

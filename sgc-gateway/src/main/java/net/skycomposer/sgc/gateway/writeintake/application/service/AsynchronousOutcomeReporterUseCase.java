@@ -94,6 +94,17 @@ public class AsynchronousOutcomeReporterUseCase {
                 this.log.outcome(transaction.reference(), transaction.schema(), transaction.position()));
     }
 
+    /**
+     * @param reference     the reference of the client's session
+     * @param transactionId a dead letter's transaction ID
+     * @return the transaction ID of its retry; empty when it was not retried
+     */
+    // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    public Optional<String> retriedAs(final String reference, final String transactionId) {
+        return this.log.known(reference, net.skycomposer.sgc.gateway.DeadLetterRetries.retryKey(transactionId)).stream()
+                .map(KnownTransaction::transactionId).findFirst();
+    }
+
     private void awaitApplied(final List<KnownTransaction> transactions, final Duration wait) {
         final List<CompletableFuture<Void>> applied = transactions.stream()
                 .map(transaction -> this.log.appliedUpTo(transaction.reference(), transaction.schema(),

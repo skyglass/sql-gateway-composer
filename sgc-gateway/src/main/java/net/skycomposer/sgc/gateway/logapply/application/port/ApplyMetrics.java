@@ -25,4 +25,12 @@ public interface ApplyMetrics {
     default void unappliedAge(final String reference, final String schema, final Duration age) {
         // measured where an adapter keeps it
     }
+
+    /**
+     * @param database the database
+     * @param count    how many of its dead letters are older than the alert age
+     */
+    default void overdueDeadLetters(final String database, final long count) {
+        // measured where an adapter keeps it
+    }
 }

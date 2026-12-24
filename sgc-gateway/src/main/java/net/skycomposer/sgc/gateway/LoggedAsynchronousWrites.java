@@ -114,6 +114,27 @@ public interface LoggedAsynchronousWrites {
         return List.of();
     }
 
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return the SQLSTATE of each transaction of the schema's log that its reference kept as a dead letter, by
+     *         position, however long ago, until the dead letter's retention
+     */
+    default java.util.Map<Long, String> exclusions(final String reference, final String schema) {
+        return java.util.Map.of();
+    }
+
+    /**
+     * Forgets the reference's exclusions of dead letters deleted after their retention, in the instance group.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param positions the positions of the deleted dead letters
+     */
+    default void forgetExclusions(final String reference, final String schema, final List<Long> positions) {
+        // a log that keeps no exclusions forgets none
+    }
+
     /** How many transactions' outcomes the instance group keeps. */
     int KEPT_OUTCOMES = 100_000;
 

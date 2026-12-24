@@ -326,6 +326,30 @@ storage: a batch that is missing or changed there halts the schema's log at its 
 transaction at or after it, and the readiness is down with `E-SGC-177`, naming the schema, the position, and the object.
 Restore the object from a backup of the object storage, and the log goes on by itself.
 
+Every database applies what the first database it names, the reference, decided: a transaction the reference refused
+is skipped everywhere, and a transaction the reference applied is never skipped on another database. When
+`rewind-bank-copy` refuses a transaction that `rewind-bank` applied, for example because a row was written into the
+copy by hand, the copy's apply of the schema stops before it, keeps no dead letter of its own, and the gateway logs
+`W-SGC-180` once, naming the database, the schema, the position, and the SQLSTATE. The copy tries the transaction again
+in every apply period: make its rows the same as the reference's, and it applies on by itself.
+
+Once the cause of a dead letter of an exclusive replicable virtual schema is repaired, a login that may write the
+schema retries it by its transaction ID, on a session of the schema's reference:
+
+```sql
+RETRY GATEWAY DEAD LETTER '7a1e…';
+-- WARNING:  W-SGC-182: The dead letter '7a1e…' of schema 'bank' is retried as the transaction '5c2d…', which every
+--           database applies once, in log order; another retry of it adds nothing.
+```
+
+The gateway appends the dead letter's writes, with their values, as a new transaction at the end of the schema's
+transaction log, under the idempotency key `sgc-retry:<transaction ID>`, so a second retry adds nothing and answers the
+first retry's transaction ID. Every database applies the retry like any other transaction; one that fails again is a
+dead letter of its own, and the first dead letter stays as it was. `SHOW GATEWAY OUTCOME '7a1e…'` names the retry in
+its `retried_as` column. The retry's writes are admitted as the login's own writes: a login that may not write the
+schema is refused with the same error as for such a write, and nothing is appended; a transaction ID that is no dead
+letter of the reference is refused with `42704` and `E-SGC-181`. Every retry is logged with the login that ran it.
+
 `DROP EXCLUSIVE REPLICABLE VIRTUAL SCHEMA bank` ends the declaration with an audit row and leaves the schema to the
 DBA; a schema that is not declared is refused with SQLSTATE `42704` and `E-SGC-161`. It also ends the declaration's
 transaction log: a write the log holds that no database applied yet is never applied, the log's objects stay in object
@@ -757,12 +781,15 @@ transaction ID of its `W-SGC-96`, on any instance and without a grant on the gat
 
 ```sql
 SHOW GATEWAY OUTCOME 'pay-4711';
---  schema    | position | transaction_id | state       | row_counts | sqlstate | error_code
--- -----------+----------+----------------+-------------+------------+----------+------------
---  transfers |       42 | 3f9c…          | applied     | 1,1        |          |
+--  schema    | position | transaction_id | state       | row_counts | sqlstate | error_code | retried_as
+-- -----------+----------+----------------+-------------+------------+----------+------------+------------
+--  transfers |       42 | 3f9c…          | applied     | 1,1        |          |            |
 SHOW GATEWAY OUTCOME 'pay-4754' WAIT '2 s';
---  transfers |       43 | 7a1e…          | dead letter |            | P0001    | W-SGC-97
+--  transfers |       43 | 7a1e…          | dead letter |            | P0001    | W-SGC-97   |
 ```
+
+* `retried_as` names the transaction ID of a dead letter's retry (`RETRY GATEWAY DEAD LETTER`), and is empty for
+  every other transaction.
 
 * `state` is `buffered` while the transaction waits for the apply, `applied` with the row count of each of its
   statements (`1,0`: the second statement changed no row), and `dead letter` with the SQLSTATE PostgreSQL refused it
@@ -837,6 +864,8 @@ SELECT position, transaction_id, sqlstate, message, writes FROM sgc_apply.dead_l
 | `sgc.gateway.buffer.apply.max-bytes` | `8MB` | the most bytes of statements and values of one database commit |
 | `sgc.gateway.buffer.apply.unapplied-age-limit` | `1h` | how long a schema's oldest unapplied transaction may wait before the leader logs `W-SGC-178` once; it logs again only after the schema caught up |
 | `sgc.gateway.buffer.apply.max-changed-rows` | `1000000000` | the most rows one transaction may change at apply; a transaction that changes more is rolled back and kept as a dead letter with SQLSTATE `54000` and `E-PG-23`; the default is large on purpose and only catches a runaway statement until measured values replace it |
+| `sgc.gateway.apply.dead-letter-retention` | `7d` | how long a dead letter of the apply is kept; the leader's purge, every `sgc.gateway.purge.interval`, deletes an older one on every database, with the exclusion the instance group keeps of it once every database applied past it |
+| `sgc.gateway.apply.dead-letter-alert-age` | `3d` | the age past which a dead letter is counted in the gauge `sgc.apply.dead-letters.overdue` of its database (tag `reference`); alert on a value above 0, so a person looks at it before the purge deletes it. A start with an alert age not shorter than the retention is refused with `E-SGC-183` |
 
 The batch limits bound a batch and refuse nothing: a transaction larger than a limit is applied alone. Only
 `max-changed-rows` refuses, at apply: it catches an asynchronous `UPDATE` or `DELETE` whose `WHERE` clause matched far

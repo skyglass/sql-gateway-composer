@@ -153,6 +153,46 @@ class BufferedWriteLogPositionsTest {
         assertThat(new BufferedWriteLogPositions().outcomes("rewind-bank", "transfers")).isEmpty();
     }
 
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void keepsTheReferencesExclusionsBeyondTheKeptOutcomesAndInItsSnapshot() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.applied("rewind-bank", "transfers", 1, 0, List.of(new LogApplier.TransactionOutcome(1, "t-1",
+                Optional.empty(), List.of(), Optional.of("23505"))));
+        final List<LogApplier.TransactionOutcome> later = new ArrayList<>();
+        for (long position = 2; position <= LoggedAsynchronousWrites.KEPT_OUTCOMES + 1; ++position) {
+            later.add(new LogApplier.TransactionOutcome(position, "t-" + position, Optional.empty(), List.of(1L),
+                    Optional.empty()));
+        }
+        positions.applied("rewind-bank", "transfers", later.size() + 1, 0, later);
+        assertThat(positions.outcome("rewind-bank", "transfers", 1)).isEmpty();
+        assertThat(positions.exclusions("rewind-bank", "transfers")).containsExactly(java.util.Map.entry(1L, "23505"));
+
+        final BufferedWriteLogPositions restarted = new BufferedWriteLogPositions();
+        restarted.restore(positions.snapshot());
+        assertThat(restarted.exclusions("rewind-bank", "transfers")).containsExactly(java.util.Map.entry(1L, "23505"));
+        assertThat(restarted.exclusions("rewind-bank", "accounts")).isEmpty();
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void forgetsAnExclusionOnlyOnceEveryDatabaseAppliedPastIt() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.applied("rewind-bank", "transfers", 2, 0, List.of(
+                new LogApplier.TransactionOutcome(1, "t-1", Optional.empty(), List.of(), Optional.of("23505")),
+                new LogApplier.TransactionOutcome(2, "t-2", Optional.empty(), List.of(), Optional.of("23505"))));
+        final BufferedWriteForgottenExclusions forgetting = new BufferedWriteForgottenExclusions(positions);
+        assertThat(forgetting.kind()).isEqualTo(BufferedWriteLogPositions.FORGOTTEN_KIND);
+
+        forgetting.apply(7, BufferedWriteForgottenExclusions.entry("rewind-bank", "transfers", List.of(1L, 3L)));
+        assertThat(positions.exclusions("rewind-bank", "transfers")).containsOnlyKeys(2L);
+        positions.forgotten("rewind-bank", "transfers", List.of(2L));
+        assertThat(positions.exclusions("rewind-bank", "transfers")).isEmpty();
+        positions.forgotten("rewind-bank", "accounts", List.of(1L));
+        assertThat(forgetting.snapshot()).isEmpty();
+        forgetting.restore(new byte[0]);
+    }
+
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Test
     void keepsTheOutcomesOfTheLastTransactionsOnlyAndReadsAnEntryWithoutOutcomes() {
@@ -286,12 +326,13 @@ class BufferedWriteLogPositionsTest {
         // the same state in format 2, which had no releases
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
         // the producer sessions of format 7: their count; the acceptance times of format 8: the last, and their count;
-        // the ended log identities of format 9: their count; and the checksums and halts of format 10: their counts
+        // the ended log identities of format 9: their count; the checksums and halts of format 10: their counts; and
+        // the reference's exclusions of format 11: their count
         final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
-                current.length - transactions - Long.BYTES - 5 * Integer.BYTES);
+                current.length - transactions - Long.BYTES - 6 * Integer.BYTES);
         formatTwo[3] = 2;
         final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
         restored.restore(formatTwo);

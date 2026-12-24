@@ -23,6 +23,56 @@ import net.skycomposer.sgc.storage.FileSystemObjectStorage;
 
 class ObjectStorageLoggedAsynchronousWritesTest {
 
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void forgetsTheExclusionsOfDeletedDeadLettersThroughTheInstanceGroup(@TempDir final Path bucket) {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(positions),
+                new AtomicLong());
+        final ObjectStorageLoggedAsynchronousWrites logged = new ObjectStorageLoggedAsynchronousWrites(
+                new FileSystemObjectStorage(bucket), positions, group, Clock.systemUTC());
+        logged.applied("rewind-bank", "transfers", 2, List.of(
+                new LogApplier.TransactionOutcome(1, "t-1", Optional.empty(), List.of(), Optional.of("23505")),
+                new LogApplier.TransactionOutcome(2, "t-2", Optional.empty(), List.of(), Optional.of("23505"))));
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> logged
+                .exclusions("rewind-bank", "transfers").size() == 2);
+
+        logged.forgetExclusions("rewind-bank", "transfers", List.of());
+        logged.forgetExclusions("rewind-bank", "transfers", List.of(1L));
+        assertThat(logged.exclusions("rewind-bank", "transfers")).containsOnlyKeys(2L);
+        group.refusing = true;
+        logged.forgetExclusions("rewind-bank", "transfers", List.of(2L));
+        assertThat(logged.exclusions("rewind-bank", "transfers")).containsOnlyKeys(2L);
+        assertThat(new LoggedAsynchronousWrites() {
+            @Override
+            public List<Logged> after(final String reference, final String schema, final long position,
+                    final int limit) {
+                return List.of();
+            }
+
+            @Override
+            public void applied(final String reference, final String schema, final long position,
+                    final List<LogApplier.TransactionOutcome> outcomes) {
+                // only the defaults
+            }
+
+            @Override
+            public long appliedPosition(final String reference, final String schema) {
+                return 0;
+            }
+
+            @Override
+            public List<LogApplier.TransactionOutcome> outcomes(final String reference, final String schema) {
+                return List.of();
+            }
+
+            @Override
+            public List<SchemaLog> logs() {
+                return List.of();
+            }
+        }.exclusions("rewind-bank", "transfers")).isEmpty();
+    }
+
     // [utest -> dsn~buffered-asynchronous-writes~1]
     @Test
     void readsTheCommittedTransactionsOfASchemasLogInOrderFromTheirBatches(@TempDir final Path bucket) {
