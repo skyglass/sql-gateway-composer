@@ -43,7 +43,7 @@ import net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline;
 public class BufferedBatchApplierUseCase implements AutoCloseable {
     private static final System.Logger LOGGER = System.getLogger(BufferedBatchApplierUseCase.class.getName());
     /** The default of {@code sgc.gateway.buffer.apply.unapplied-age-limit}. */
-    public static final Duration DEFAULT_UNAPPLIED_AGE_LIMIT = Duration.ofMinutes(5);
+    public static final Duration DEFAULT_UNAPPLIED_AGE_LIMIT = Duration.ofHours(1);
     /** How many batches one run applies to a schema at most, so a long log does not hold the run. */
     static final int MAX_BATCHES_PER_RUN = 100;
     /** Who ends a registration, for the audit. */

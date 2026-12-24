@@ -54,7 +54,7 @@ public record BufferedApplyBatch(List<Logged> members) {
      */
     public record Limits(int maxTransactions, int maxStatements, long maxBytes, long maxChangedRows) {
         /** The default of {@code sgc.gateway.buffer.apply.max-changed-rows}. */
-        public static final long DEFAULT_MAX_CHANGED_ROWS = 1_000_000;
+        public static final long DEFAULT_MAX_CHANGED_ROWS = 1_000_000_000;
 
         /**
          * The limits with the default limit of changed rows.
