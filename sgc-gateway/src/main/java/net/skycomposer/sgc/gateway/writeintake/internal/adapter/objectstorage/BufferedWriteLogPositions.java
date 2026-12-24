@@ -57,6 +57,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final String ENDED_CHECK = "log-ended";
     /** The kind of the entry that records a batch object the retention removed. */
     static final String REMOVED_KIND = "buffered-write-removed";
+    /** The kind of an entry that forgets the exclusions of dead letters deleted after their retention. */
+    static final String FORGOTTEN_KIND = "buffered-write-exclusions-forgotten";
     private static final int SNAPSHOT_FORMAT = 11;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
@@ -326,6 +328,28 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      * @param lifted whether the object is back as it was committed
      */
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    /**
+     * Forgets the reference's exclusions at the positions of its deleted dead letters, each only once every database
+     * of the log applied past it, so no database that is behind ever loses a decision it still needs.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param positions the positions of the deleted dead letters
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    synchronized void forgotten(final String reference, final String schema, final List<Long> positions) {
+        final LogId log = new LogId(reference, schema);
+        final TreeMap<Long, String> excluded = this.exclusions.get(log);
+        if (excluded == null) {
+            return;
+        }
+        final long applied = this.appliedPositions.getOrDefault(log, 0L);
+        positions.stream().filter(position -> position <= applied).forEach(excluded::remove);
+        if (excluded.isEmpty()) {
+            this.exclusions.remove(log);
+        }
+    }
+
     synchronized void halted(final Halt halt, final boolean lifted) {
         final LogId log = new LogId(halt.reference(), halt.schema());
         final Halt current = this.halts.get(log);

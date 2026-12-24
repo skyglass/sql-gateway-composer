@@ -82,6 +82,27 @@ public interface LogApplier {
             return java.util.Optional.empty();
         }
 
+        /**
+         * @param schema the schema whose dead letters to delete
+         * @param before the time before which a dead letter failed to be deleted
+         * @return the positions of the dead letters it deleted
+         * @throws ProviderException when the database cannot answer
+         */
+        default List<Long> deleteDeadLetters(final String schema, final java.time.Instant before)
+                throws ProviderException {
+            return List.of();
+        }
+
+        /**
+         * @param schema the schema
+         * @param before the time before which a dead letter failed to be counted
+         * @return how many dead letters of the schema failed before the time
+         * @throws ProviderException when the database cannot answer
+         */
+        default long countDeadLetters(final String schema, final java.time.Instant before) throws ProviderException {
+            return 0;
+        }
+
         @Override
         void close();
     }

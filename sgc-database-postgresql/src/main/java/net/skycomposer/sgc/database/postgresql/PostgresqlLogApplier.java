@@ -322,6 +322,46 @@ final class PostgresqlLogApplier implements LogApplier {
             }
         }
 
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public List<Long> deleteDeadLetters(final String bufferedSchema, final java.time.Instant before)
+                throws ProviderException {
+            final List<Long> deleted = new ArrayList<>();
+            try (PreparedStatement statement = this.connection.prepareStatement("DELETE FROM " + this.deadLetters
+                    + " WHERE schema_name = ? AND failed_at < ? RETURNING position")) {
+                bind(statement, bufferedSchema, java.sql.Timestamp.from(before));
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        deleted.add(result.getLong(1));
+                    }
+                }
+                this.connection.commit();
+                return deleted;
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
+        // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
+        @Override
+        public long countDeadLetters(final String bufferedSchema, final java.time.Instant before)
+                throws ProviderException {
+            try (PreparedStatement statement = this.connection.prepareStatement("SELECT count(*) FROM "
+                    + this.deadLetters + " WHERE schema_name = ? AND failed_at < ?")) {
+                bind(statement, bufferedSchema, java.sql.Timestamp.from(before));
+                try (ResultSet result = statement.executeQuery()) {
+                    result.next();
+                    final long count = result.getLong(1);
+                    this.connection.commit();
+                    return count;
+                }
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
         /** @return what the member did, empty after a conflict, which rolled it back to its savepoint */
         private Optional<MemberApplied> applyMember(final Batch batch, final Member member) throws SQLException {
             final String bufferedSchema = batch.schema();

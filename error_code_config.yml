@@ -29,7 +29,7 @@ error-tags:
     highest-index: 33
   SGC:
     packages: [net.skycomposer.sgc.gateway]
-    highest-index: 182
+    highest-index: 183
   DEMO:
     packages: [net.skycomposer.sgc.demo]
     highest-index: 0

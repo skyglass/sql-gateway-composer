@@ -17,7 +17,8 @@ import net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics;
  * {@code sgc.buffer.apply.batch.duration}, {@code .transactions}, and {@code .commit}, the transactions in
  * {@code sgc.buffer.apply.transactions}, the conflicts in {@code sgc.buffer.apply.conflicts}, and the statements that
  * changed no row in {@code sgc.gateway.apply.unchanged-writes}, and the age in seconds of each schema's oldest unapplied
- * transaction in {@code sgc.buffer.apply.oldest-unapplied-age}.
+ * transaction in {@code sgc.buffer.apply.oldest-unapplied-age}, and the dead letters of each database older than the alert
+ * age in {@code sgc.apply.dead-letters.overdue}.
  */
 @SecondaryAdapter
 @Component
@@ -34,6 +35,12 @@ class MicrometerApplyMetrics implements ApplyMetrics {
     private final java.util.Map<java.util.List<String>, java.util.concurrent.atomic.AtomicLong> ages =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** The dead letters of a database older than the alert age. */
+    static final String OVERDUE_DEAD_LETTERS = "sgc.apply.dead-letters.overdue";
+
+    private final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> overdue =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     MicrometerApplyMetrics(final MeterRegistry registry) {
         this.registry = registry;
     }
@@ -47,6 +54,17 @@ class MicrometerApplyMetrics implements ApplyMetrics {
                     .register(this.registry);
             return millis;
         }).set(age.toMillis());
+    }
+
+    @Override
+    public void overdueDeadLetters(final String database, final long count) {
+        this.overdue.computeIfAbsent(database, key -> {
+            final java.util.concurrent.atomic.AtomicLong kept = new java.util.concurrent.atomic.AtomicLong();
+            io.micrometer.core.instrument.Gauge.builder(OVERDUE_DEAD_LETTERS, kept, java.util.concurrent.atomic.AtomicLong::get)
+                    .description("The dead letters older than sgc.gateway.apply.dead-letter-alert-age")
+                    .tags(REFERENCE, database).register(this.registry);
+            return kept;
+        }).set(count);
     }
 
     @Override

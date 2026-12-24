@@ -57,6 +57,11 @@ class BufferedWriteLogConfiguration {
     }
 
     @Bean
+    BufferedWriteForgottenExclusions bufferedWriteForgottenExclusions(final BufferedWriteLogPositions positions) {
+        return new BufferedWriteForgottenExclusions(positions);
+    }
+
+    @Bean
     BufferBacklogs bufferBacklogs(final BufferedWriteLogPositions positions, final MeterRegistry registry) {
         return new PositionsBufferBacklogs(positions, registry);
     }

@@ -60,6 +60,20 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
     }
 
     @Override
+    public void forgetExclusions(final String reference, final String schema, final List<Long> forgotten) {
+        if (forgotten.isEmpty()) {
+            return;
+        }
+        this.group.propose(BufferedWriteLogPositions.FORGOTTEN_KIND, "forgotten/" + reference + "/" + schema + "/"
+                + java.util.UUID.randomUUID(), BufferedWriteForgottenExclusions.entry(reference, schema, forgotten))
+                .exceptionally(failure -> {
+                    LOG.log(System.Logger.Level.DEBUG, "The exclusions of {0} are forgotten with the next purge: {1}",
+                            schema, failure.getMessage());
+                    return 0L;
+                });
+    }
+
+    @Override
     public java.util.Map<Long, String> exclusions(final String reference, final String schema) {
         return this.positions.exclusions(reference, schema);
     }

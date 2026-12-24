@@ -8,7 +8,7 @@ grow without limit. A gauge counts the dead letters older than `sgc.gateway.appl
 days), so an operator alerts on a value above 0 before a dead letter nobody looked at is deleted; a start with an alert
 age not shorter than the retention is refused with an error code and its mitigation.
 
-Status: proposed
+Status: draft
 
 Covers:
 - `feat~log-apply~1`

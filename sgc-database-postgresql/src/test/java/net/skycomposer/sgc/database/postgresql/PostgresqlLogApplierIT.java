@@ -116,6 +116,13 @@ class PostgresqlLogApplierIT {
         assertThat(kept.searchPath()).isEqualTo(member(2, deposit(20, "1")).searchPath());
         assertThat(kept.writes()).containsExactlyElementsOf(member(2, deposit(20, "1")).writes());
         assertThat(this.session.deadLetter(this.transfers, "no-such-transaction")).isEmpty();
+        final java.time.Instant past = java.time.Instant.now().minusSeconds(3600);
+        assertThat(this.session.countDeadLetters(this.transfers, past)).isZero();
+        assertThat(this.session.deleteDeadLetters(this.transfers, past)).isEmpty();
+        final java.time.Instant later = java.time.Instant.now().plusSeconds(3600);
+        assertThat(this.session.countDeadLetters(this.transfers, later)).isOne();
+        assertThat(this.session.deleteDeadLetters(this.transfers, later)).containsExactly(2L);
+        assertThat(this.session.countDeadLetters(this.transfers, later)).isZero();
     }
 
     // [itest -> dsn~batched-apply-isolates-a-failing-transaction~1]

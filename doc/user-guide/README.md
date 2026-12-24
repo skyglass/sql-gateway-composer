@@ -864,6 +864,8 @@ SELECT position, transaction_id, sqlstate, message, writes FROM sgc_apply.dead_l
 | `sgc.gateway.buffer.apply.max-bytes` | `8MB` | the most bytes of statements and values of one database commit |
 | `sgc.gateway.buffer.apply.unapplied-age-limit` | `1h` | how long a schema's oldest unapplied transaction may wait before the leader logs `W-SGC-178` once; it logs again only after the schema caught up |
 | `sgc.gateway.buffer.apply.max-changed-rows` | `1000000000` | the most rows one transaction may change at apply; a transaction that changes more is rolled back and kept as a dead letter with SQLSTATE `54000` and `E-PG-23`; the default is large on purpose and only catches a runaway statement until measured values replace it |
+| `sgc.gateway.apply.dead-letter-retention` | `7d` | how long a dead letter of the apply is kept; the leader's purge, every `sgc.gateway.purge.interval`, deletes an older one on every database, with the exclusion the instance group keeps of it once every database applied past it |
+| `sgc.gateway.apply.dead-letter-alert-age` | `3d` | the age past which a dead letter is counted in the gauge `sgc.apply.dead-letters.overdue` of its database (tag `reference`); alert on a value above 0, so a person looks at it before the purge deletes it. A start with an alert age not shorter than the retention is refused with `E-SGC-183` |
 
 The batch limits bound a batch and refuse nothing: a transaction larger than a limit is applied alone. Only
 `max-changed-rows` refuses, at apply: it catches an asynchronous `UPDATE` or `DELETE` whose `WHERE` clause matched far

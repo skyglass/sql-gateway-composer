@@ -174,6 +174,25 @@ class BufferedWriteLogPositionsTest {
         assertThat(restarted.exclusions("rewind-bank", "accounts")).isEmpty();
     }
 
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void forgetsAnExclusionOnlyOnceEveryDatabaseAppliedPastIt() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.applied("rewind-bank", "transfers", 2, 0, List.of(
+                new LogApplier.TransactionOutcome(1, "t-1", Optional.empty(), List.of(), Optional.of("23505")),
+                new LogApplier.TransactionOutcome(2, "t-2", Optional.empty(), List.of(), Optional.of("23505"))));
+        final BufferedWriteForgottenExclusions forgetting = new BufferedWriteForgottenExclusions(positions);
+        assertThat(forgetting.kind()).isEqualTo(BufferedWriteLogPositions.FORGOTTEN_KIND);
+
+        forgetting.apply(7, BufferedWriteForgottenExclusions.entry("rewind-bank", "transfers", List.of(1L, 3L)));
+        assertThat(positions.exclusions("rewind-bank", "transfers")).containsOnlyKeys(2L);
+        positions.forgotten("rewind-bank", "transfers", List.of(2L));
+        assertThat(positions.exclusions("rewind-bank", "transfers")).isEmpty();
+        positions.forgotten("rewind-bank", "accounts", List.of(1L));
+        assertThat(forgetting.snapshot()).isEmpty();
+        forgetting.restore(new byte[0]);
+    }
+
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Test
     void keepsTheOutcomesOfTheLastTransactionsOnlyAndReadsAnEntryWithoutOutcomes() {

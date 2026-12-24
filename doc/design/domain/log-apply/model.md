@@ -156,6 +156,7 @@ published event; its event-driven reactions arrive with `implement-apply-transac
 | WriteDeadline | `net.skycomposer.sgc.gateway.logapply.domain.WriteDeadline` | IMPLEMENTED | the deadline in the batch's object; a passed one in the apply schema's `dead_letter` |
 | BufferedRegistrationEnd | `net.skycomposer.sgc.gateway.logapply.domain.BufferedRegistrationEnd` | IMPLEMENTED | the registration's row in the configuration database |
 | BufferedBatchApplierUseCase | `net.skycomposer.sgc.gateway.logapply.application.service.BufferedBatchApplierUseCase` | IMPLEMENTED | the applied position in the reference database |
+| DeadLetterPurgerUseCase | `net.skycomposer.sgc.gateway.logapply.application.service.DeadLetterPurgerUseCase` | IMPLEMENTED | the dead letters in each database's apply schema; the exclusions in the instance group |
 | DeadLetterRetrierUseCase | `net.skycomposer.sgc.gateway.logapply.application.service.DeadLetterRetrierUseCase` | IMPLEMENTED | the dead letter's writes in the reference's apply schema; the retry in the schema's transaction log |
 
 ## Specifications and Requirements
