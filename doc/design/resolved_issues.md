@@ -591,3 +591,16 @@ The maintainer confirmed every finding ("confirm all"):
 * **Considered and not pursued:** Kubernetes, Helm, and network-policy practices (no Kubernetes installation here);
   refusing bulk loads with drifted columns (the gateway passes SQL through, and PostgreSQL decides); a declaration of
   projection rules (beyond OS-1); the client-side ingestion lessons (they hold for the clients).
+
+## Decided: the gap review of GH-115 (2026-12-25)
+
+* **Kept log:** an exclusive schema's intake batch is released only once every database applied it and every exclusive
+  log in it is compacted, so a database added after the retention replays from the first position
+  (`compact-the-transaction-log-into-day-objects`, maintainer: "confirm all").
+* **Per-log objects:** under `logs/<log-id>/<first-position>` (ADR-156), closed at a maximum size (128 MB) or age (1 h),
+  instead of calendar days.
+* **Index:** one instance-group entry per per-log object, snapshot format 12; a checksum chained per entry; a rebuild
+  up to the last compacted position, refused at a gap or a broken chain.
+* **Several instances:** leader-only, conditional create, a same-content check of a second compactor, and a term-fenced
+  switch; readers before the switch keep the intake objects until the existing retention.
+* **Scope:** only exclusive logs in OS-1; buffered write logs keep their removal after apply.
