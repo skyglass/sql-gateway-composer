@@ -230,7 +230,8 @@ class PostgresqlLogApplierSessionTest {
 
     @Test
     void refusesABatchWithoutAPositiveLimitOfChangedRows() {
-        assertThatThrownBy(() -> new Batch("transfers", 9, List.of(member(1, "1")), false, 0))
+        final List<Member> members = List.of(member(1, "1"));
+        assertThatThrownBy(() -> new Batch("transfers", 9, members, false, 0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("changed rows");
     }
 
