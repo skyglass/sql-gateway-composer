@@ -222,6 +222,9 @@ public class BufferedBatchApplierUseCaseAcceptanceTest {
         this.forwarder.teller().createTransfers();
         SharedTestDatabase.applySetup("apply-login-grants", java.util.Map.of("SCHEMA", schema, "ROLE",
                 TestProtocolConnector.APPLY_USER));
+        final Duration minInterval = this.environment.getRequiredProperty(
+                "sgc.gateway.authorization.snapshot-min-interval", Duration.class);
+        await().pollDelay(minInterval.multipliedBy(2)).until(() -> true);
     }
 
     // [at -> scn~log-apply.buffered-batch-applier-ends-the-registration-of-a-dropped-schema~1]

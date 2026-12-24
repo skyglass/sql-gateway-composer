@@ -50,6 +50,28 @@ class ProtocolGatewayStatementsTest {
 
     // [utest -> dsn~antlr-grammar-for-extension-statements~1]
     @Test
+    void retriesADeadLetterAsTheSessionsLoginAndRefusesItWithoutARetrier() {
+        when(this.parser.mayBeGatewayStatement(any())).thenReturn(true);
+        when(this.parser.parse("retry")).thenReturn(Optional.of(new GatewayStatement.RetryDeadLetter("t-1")));
+        when(this.access.login()).thenReturn(Optional.of("admin"));
+        final java.util.List<String> retried = new java.util.ArrayList<>();
+        final ProtocolGatewayStatements retrying = new ProtocolGatewayStatements(this.parser, this.declarer,
+                this.lister, this.outcomes, this.longReads, this.exclusive, this.pinner,
+                (reference, id, login, writes) -> {
+                    retried.add(reference + " " + id + " " + login);
+                    return new GatewayAnswer.Completed("RETRY GATEWAY DEAD LETTER");
+                });
+
+        assertThat(this.statements.describe("retry")).contains(java.util.List.of());
+        assertThat(retrying.answer("retry", SESSION, this.access))
+                .contains(new GatewayAnswer.Completed("RETRY GATEWAY DEAD LETTER"));
+        assertThat(retried).containsExactly("rewind-bank t-1 admin");
+        assertThat(this.statements.answer("retry", SESSION, this.access)).hasValueSatisfying(answer ->
+                assertThat(answer).isInstanceOf(GatewayAnswer.Refused.class));
+    }
+
+    // [utest -> dsn~antlr-grammar-for-extension-statements~1]
+    @Test
     void describesTheListWithItsColumnsARemovedStatementWithoutAndAnyOtherStatementNot() {
         when(this.parser.mayBeGatewayStatement(any())).thenReturn(true);
         when(this.parser.parse("list")).thenReturn(Optional.of(new GatewayStatement.ListDeclarations()));

@@ -21,6 +21,26 @@ class MicrometerApplyMetricsTest {
 
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Test
+    void gaugesTheOverdueDeadLettersOfEachDatabase() {
+        this.metrics.overdueDeadLetters("rewind-bank", 2);
+        this.metrics.overdueDeadLetters("rewind-bank-copy", 1);
+        this.metrics.overdueDeadLetters("rewind-bank", 0);
+
+        assertThat(this.registry.get(MicrometerApplyMetrics.OVERDUE_DEAD_LETTERS).tag("reference", "rewind-bank")
+                .gauge().value()).isZero();
+        assertThat(this.registry.get(MicrometerApplyMetrics.OVERDUE_DEAD_LETTERS).tag("reference",
+                "rewind-bank-copy").gauge().value()).isOne();
+        new net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics() {
+            @Override
+            public void batch(final String reference, final String schema, final BatchApplied applied,
+                    final Duration duration) {
+                // only the defaults
+            }
+        }.overdueDeadLetters("rewind-bank", 1);
+    }
+
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
     void measuresEveryBatchByItsOutcomeAndCountsItsTransactionsAndConflicts() {
         this.metrics.batch("rewind-bank", "transfers", new BatchApplied(List.of(applied(1, Outcome.APPLIED),
                 applied(2, Outcome.DEAD_LETTER)), Optional.empty(), 2, Duration.ofMillis(3)), Duration.ofMillis(9));
