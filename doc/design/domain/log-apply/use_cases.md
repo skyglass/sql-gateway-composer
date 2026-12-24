@@ -25,7 +25,7 @@ Every use case is an OpenFastTrace item (`uc~`): it covers its actors, and its s
 
 `uc~log-apply.exactly-once-applier~1`
 
-Status: proposed
+Status: draft
 
 Covers:
 - `act~service-instance~1`

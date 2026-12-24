@@ -658,7 +658,8 @@ nothing waiting, which then starts again from sequence number 1 in a higher epoc
 A write may also carry a deadline, `deadline='5 s'` (`ms`, `s`, or `min`), after the key and the producer. The
 deadline counts from the moment the gateway took the write, as the write log records it; a write whose deadline passed
 before its apply is not applied and becomes a dead letter with SQLSTATE `57014`, which `SHOW GATEWAY OUTCOME` shows
-with `W-SGC-139`. A synchronous write keeps PostgreSQL's own `statement_timeout`.
+with `W-SGC-139`. The database checks the deadline again right before it runs the write, so a write whose batch waited
+past its deadline, for example on a lock, is kept as the same dead letter and never runs late. A synchronous write keeps PostgreSQL's own `statement_timeout`.
 
 The gateway's apply login writes an asynchronous transaction, so the gateway decides at intake whether the client's
 own role may make it, from a snapshot of the schema's grants (ADR-146). The leader reads the grants of every buffered
@@ -834,13 +835,23 @@ SELECT position, transaction_id, sqlstate, message, writes FROM sgc_apply.dead_l
 | `sgc.gateway.buffer.apply.max-transactions` | `100` | the most transactions of one database commit |
 | `sgc.gateway.buffer.apply.max-statements` | `1000` | the most statements of one database commit |
 | `sgc.gateway.buffer.apply.max-bytes` | `8MB` | the most bytes of statements and values of one database commit |
+| `sgc.gateway.buffer.apply.unapplied-age-limit` | `1h` | how long a schema's oldest unapplied transaction may wait before the leader logs `W-SGC-178` once; it logs again only after the schema caught up |
+| `sgc.gateway.buffer.apply.max-changed-rows` | `1000000000` | the most rows one transaction may change at apply; a transaction that changes more is rolled back and kept as a dead letter with SQLSTATE `54000` and `E-PG-23`; the default is large on purpose and only catches a runaway statement until measured values replace it |
 
-The limits bound a batch and refuse nothing: a transaction larger than a limit is applied alone. Each batch is
+The batch limits bound a batch and refuse nothing: a transaction larger than a limit is applied alone. Only
+`max-changed-rows` refuses, at apply: it catches an asynchronous `UPDATE` or `DELETE` whose `WHERE` clause matched far
+more rows than meant, and keeps it as a dead letter while the transactions before and after it are applied. Each batch is
 measured, tagged by reference, schema, and outcome (`committed`, `partly_committed`, `rolled_back`), to tune them:
 `sgc.buffer.apply.batch.duration`, `sgc.buffer.apply.batch.commit`, `sgc.buffer.apply.batch.transactions`, and
-`sgc.buffer.apply.transactions` by outcome (`applied`, `dead_letter`, `already_applied`). Every committed batch also
-leaves a row in the apply schema's table `apply_batch`, in its own commit, so the history of the apply stays in the
-database:
+`sgc.buffer.apply.transactions` by outcome (`applied`, `dead_letter`, `already_applied`), and
+`sgc.buffer.apply.oldest-unapplied-age`, the seconds each schema's oldest unapplied transaction has waited since the
+instance group accepted it, 0 when the schema is caught up: alert on it to see a stuck apply before clients ask.
+
+The leader keeps one session of the apply login to each reference database for its whole term, so a later write costs
+one commit and no new connection; count one connection of the apply login per reference database. After a lost
+connection or a new leader, the next run opens a new session and reads the applied positions again. Every committed
+batch also leaves a row in the apply schema's table `apply_batch`, in its own commit, so the history of the apply stays
+in the database:
 
 ```sql
 SELECT from_position, to_position, applied, dead_letters, changed_rows, stopped_by, applied_at

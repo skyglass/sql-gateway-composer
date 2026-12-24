@@ -88,6 +88,39 @@ Feature: buffered-batch-applier
     Then the row 34 of "transfers.transfer" exists once the gateway applied the log
     And schema "transfers" is registered again with the audit row "- -> BUFFERED"
 
+
+  @id:scn~log-apply.buffered-batch-applier-refuses-a-transaction-over-the-changed-row-limit~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  # Needs: at
+  Scenario: Keep a transaction that changes more rows than the limit as a dead letter, and apply the rest of its batch
+    Given the changed-row limit of the apply is 1000
+    And the DBA inserted the rows 50000 to 51000 into "transfers.transfer" directly
+    When the teller sends an asynchronous deposit 44, an update of the rows 50000 to 51000, and a deposit 45 through the gateway
+    Then the deposits 44 and 45 are in "transfers.transfer" once the gateway applied the log
+    And the update is a dead letter with SQLSTATE "54000" whose reason names the changed-row limit, and the rows 50000 to 51000 are unchanged
+
+  @id:scn~log-apply.buffered-batch-applier-warns-of-an-old-unapplied-entry~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  # Needs: at
+  Scenario: Warn once when the oldest unapplied entry of a schema is older than its limit
+    Given the age limit of an unapplied entry is 1 second
+    And the apply of every buffered schema is held
+    When the teller sends the asynchronous deposit 46 through the gateway
+    Then the age of the oldest unapplied entry of schema "transfers" passes 1 second
+    And the gateway logs one warning "W-SGC-178" with a mitigation that names schema "transfers"
+    And once the apply goes on and the deposit 46 is applied, the age of schema "transfers" is 0
+
+  @id:scn~log-apply.buffered-batch-applier-keeps-its-session-for-the-leaders-term~1
+  # Covers: req~apply-buffered-writes-in-batches~2
+  # Covers: uc~log-apply.buffered-batch-applier~1
+  # Needs: at
+  Scenario: Keep one apply session for the leader's term, and open a new one after the session is lost
+    When the teller sends the asynchronous deposits 47, 48, and 49 through the gateway, one apply run each
+    Then the apply used one session to "rewind-bank" for the three runs
+    And after the DBA ends that session, the apply opens a new one and applies the deposit 50
+
   @pending
   @id:scn~log-apply.buffered-batch-applier-loses-nothing-in-a-crash~1
   # Covers: req~apply-buffered-writes-in-batches~2

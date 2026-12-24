@@ -16,7 +16,8 @@ import net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics;
  * The apply's batches in Micrometer, tagged by reference, schema, and outcome in lower case:
  * {@code sgc.buffer.apply.batch.duration}, {@code .transactions}, and {@code .commit}, the transactions in
  * {@code sgc.buffer.apply.transactions}, the conflicts in {@code sgc.buffer.apply.conflicts}, and the statements that
- * changed no row in {@code sgc.gateway.apply.unchanged-writes}.
+ * changed no row in {@code sgc.gateway.apply.unchanged-writes}, and the age in seconds of each schema's oldest unapplied
+ * transaction in {@code sgc.buffer.apply.oldest-unapplied-age}.
  */
 @SecondaryAdapter
 @Component
@@ -30,9 +31,22 @@ class MicrometerApplyMetrics implements ApplyMetrics {
     private static final String OUTCOME = "outcome";
 
     private final MeterRegistry registry;
+    private final java.util.Map<java.util.List<String>, java.util.concurrent.atomic.AtomicLong> ages =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     MicrometerApplyMetrics(final MeterRegistry registry) {
         this.registry = registry;
+    }
+
+    @Override
+    public void unappliedAge(final String reference, final String schema, final Duration age) {
+        this.ages.computeIfAbsent(java.util.List.of(reference, schema), key -> {
+            final java.util.concurrent.atomic.AtomicLong millis = new java.util.concurrent.atomic.AtomicLong();
+            io.micrometer.core.instrument.Gauge.builder(PREFIX + "oldest-unapplied-age", millis,
+                    value -> value.get() / 1_000.0).tags(REFERENCE, reference, SCHEMA, schema).baseUnit("seconds")
+                    .register(this.registry);
+            return millis;
+        }).set(age.toMillis());
     }
 
     @Override

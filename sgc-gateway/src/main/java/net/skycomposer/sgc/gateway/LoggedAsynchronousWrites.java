@@ -97,6 +97,16 @@ public interface LoggedAsynchronousWrites {
     }
 
     /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return when the instance group accepted the oldest log transaction of the schema that its reference has not
+     *         applied; empty when every one is applied or the log does not know the time
+     */
+    default Optional<java.time.Instant> oldestUnapplied(final String reference, final String schema) {
+        return Optional.empty();
+    }
+
+    /**
      * @return a message with its error code for each schema's log that halted at a missing or changed batch object,
      *         which the gateway's readiness names
      */

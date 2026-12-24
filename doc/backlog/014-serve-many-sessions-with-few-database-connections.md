@@ -26,6 +26,9 @@ Many `bank-app` sessions share a few connections of role `bank_app`.
 * The scenarios of `connection-pooler` pass.
 * A pooled connection of a token login is not reused after its token expires, and a client refused at admission loses
   its pool (ADR-169).
+* A session that gets another pooled connection after `DISCARD ALL` gets back its `search_path`, role, the settings it
+  `SET`, and its prepared statements before its next statement runs; a scenario prepares a statement, waits idle, and
+  runs it on another connection (article review, maintainer, 2026-12-24: "confirm all").
 * The demo slice's documents or generated artifacts exist and are traced.
 
 ## Tasks

@@ -25,6 +25,7 @@ import net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics;
 import net.skycomposer.sgc.gateway.logapply.application.port.DeadLetterAnnouncements;
 import net.skycomposer.sgc.gateway.logapply.application.service.BufferedBatchApplierUseCase;
 import net.skycomposer.sgc.gateway.logapply.domain.BufferedApplyBatch;
+import net.skycomposer.sgc.gateway.logapply.domain.UnappliedEntryAgeDomainService;
 
 /** Runs the apply of the buffered schemas' write logs on the leader, every {@code sgc.gateway.buffer.apply.period}. */
 @Configuration(proxyBeanMethods = false)
@@ -41,13 +42,16 @@ public class BufferedApplyJob {
             @Value("${sgc.gateway.buffer.apply.max-transactions:100}") final int maxTransactions,
             @Value("${sgc.gateway.buffer.apply.max-statements:1000}") final int maxStatements,
             @Value("${sgc.gateway.buffer.apply.max-bytes:8MB}") final DataSize maxBytes,
-            @Value("${sgc.gateway.schema-configurations.refresh-interval:5s}") final Duration registrationCheckInterval) {
+            @Value("${sgc.gateway.buffer.apply.max-changed-rows:1000000000}") final long maxChangedRows,
+            @Value("${sgc.gateway.schema-configurations.refresh-interval:5s}") final Duration registrationCheckInterval,
+            @Value("${sgc.gateway.buffer.apply.unapplied-age-limit:1h}") final Duration unappliedAgeLimit) {
         return new BufferedBatchApplierUseCase(new BufferedBatchApplierUseCase.Sources(log, appliers, metrics,
                 announcements, registrations, exclusives), () -> {
                     final InstanceGroupEntries entries = group.getIfAvailable();
                     return entries == null ? 0 : entries.term();
-                }, new BufferedApplyBatch.Limits(maxTransactions, maxStatements, maxBytes.toBytes()),
-                registrationCheckInterval, System::nanoTime);
+                }, new BufferedApplyBatch.Limits(maxTransactions, maxStatements, maxBytes.toBytes(),
+                        maxChangedRows),
+                registrationCheckInterval, System::nanoTime, new UnappliedEntryAgeDomainService(unappliedAgeLimit));
     }
 
     @Bean

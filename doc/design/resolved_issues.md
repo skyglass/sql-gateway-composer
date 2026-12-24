@@ -2,12 +2,23 @@
 
 ## Considered and not pursued
 
+* From the review of an actor runtime on Kubernetes (maintainer, 2026-12-24): releasing an idle session's connection is
+  owned by `serve-many-sessions-with-few-database-connections`, which pools connections per login. Separate stores by their rate of change,
+  secrets kept outside the workload, verified content, and an explicit sync or async durability are already covered
+  (ADR-77, ADR-58, the chained checksum, ADR-149); VM-grade sandboxes do not apply, since the gateway runs no client
+  code.
+
 * **Virtual and external schemas served by the gateway.** Out of scope; reads are the database's own SQL (ADR-83).
 * **An object-relational mapper.** Repositories and DDL are generated at build time from the domain model (ADR-72).
 * **Commands sent as messages to the gateway.** Messages carry events with an expected version; commands stay in the
   application's aggregates (`publish-domain-schemas-and-translate-event-sourcing-messages`).
 * **Extension syntax such as `AS OF TIMESTAMP` in OS-1.** Plain SQL on validity periods comes first; the syntax is
   OS-3 (`query-state-as-of-a-time-with-extension-syntax`).
+* **Logical types over serialization formats (Avro, Protobuf, JSON), a separate catalog of definitions, and federated
+  reads across different stores** (Robert Yokota, "The Streamhouse as a Logical Database", 2026-12-23). The gateway
+  stores SQL and passes it through unchanged, its definitions live in the configuration tables (ADR-77), and reads
+  stay the database's own SQL; adopted instead: the read boundary and freshness contract, a subscriber added by one
+  declaration, and stable column identities (maintainer, 2026-12-23: "confirm all").
 
 ## Reviewed: Microservice Design and Event-Driven Architecture (2026-12-07)
 

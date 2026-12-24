@@ -58,6 +58,20 @@ class MicrometerApplyMetricsTest {
                 .count()).isEqualTo(2);
     }
 
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void reportsTheAgeOfEachSchemasOldestUnappliedTransactionInSeconds() {
+        this.metrics.unappliedAge("rewind-bank", "transfers", Duration.ofMillis(2_500));
+        this.metrics.unappliedAge("rewind-bank", "accounts", Duration.ZERO);
+        this.metrics.unappliedAge("rewind-bank", "transfers", Duration.ofSeconds(4));
+
+        assertThat(this.registry.get("sgc.buffer.apply.oldest-unapplied-age").tag("schema", "transfers").gauge()
+                .value()).isEqualTo(4.0);
+        assertThat(this.registry.get("sgc.buffer.apply.oldest-unapplied-age").tag("schema", "accounts").gauge()
+                .value()).isZero();
+        assertThat(this.registry.find("sgc.buffer.apply.oldest-unapplied-age").gauges()).hasSize(2);
+    }
+
     private static MemberApplied applied(final long position, final Outcome outcome) {
         return new MemberApplied(position, outcome, 1, Optional.empty(), Optional.empty());
     }

@@ -82,8 +82,10 @@ public interface LogApplier {
      * @param members the log transactions, in position order, at least one
      * @param asOwner whether its writes run as the schema's owner role, as the writes of an exclusive replicable
      *                virtual schema do, so a structure change creates what the owner role owns (ADR-154)
+     * @param maxChangedRows the most rows one log transaction may change; one that changes more is kept as a dead
+     *                letter, as a failing one is
      */
-    record Batch(String schema, long term, List<Member> members, boolean asOwner) {
+    record Batch(String schema, long term, List<Member> members, boolean asOwner, long maxChangedRows) {
         /**
          * A batch whose writes run as the apply login.
          *
@@ -95,12 +97,27 @@ public interface LogApplier {
             this(schema, term, members, false);
         }
 
+        /**
+         * A batch without a limit of changed rows.
+         *
+         * @param schema  the buffered schema
+         * @param term    the leader's term, the fence
+         * @param members the log transactions, in position order, at least one
+         * @param asOwner whether its writes run as the schema's owner role
+         */
+        public Batch(final String schema, final long term, final List<Member> members, final boolean asOwner) {
+            this(schema, term, members, asOwner, Long.MAX_VALUE);
+        }
+
         /** Validates the batch and copies its members. */
         public Batch {
             Objects.requireNonNull(schema, "schema must not be null");
             members = List.copyOf(members);
             if (members.isEmpty()) {
                 throw new IllegalArgumentException("A batch holds at least one log transaction.");
+            }
+            if (maxChangedRows < 1) {
+                throw new IllegalArgumentException("A batch's limit of changed rows must be positive.");
             }
         }
     }
@@ -115,9 +132,11 @@ public interface LogApplier {
      * @param writes         its writes, in order
      * @param deadLetter     why the gateway keeps it as a dead letter without running it, as a deadline that passed;
      *                       empty for a member to apply
+     * @param expiry         the deadline after which the database keeps it as a dead letter at its turn instead of
+     *                       running it, also when its batch waited on a lock; empty for a member without a deadline
      */
     record Member(long position, String transactionId, Optional<String> idempotencyKey, String searchPath,
-            List<Write> writes, Optional<DeadLetter> deadLetter) {
+            List<Write> writes, Optional<DeadLetter> deadLetter, Optional<Expiry> expiry) {
         /**
          * A member to apply.
          *
@@ -132,13 +151,44 @@ public interface LogApplier {
             this(position, transactionId, idempotencyKey, searchPath, writes, Optional.empty());
         }
 
+        /**
+         * A member without a deadline.
+         *
+         * @param position       its position in the schema's log
+         * @param transactionId  its ID
+         * @param idempotencyKey the client's key, empty for none
+         * @param searchPath     the session's {@code search_path} at intake, as the database writes it
+         * @param writes         its writes, in order
+         * @param deadLetter     why the gateway keeps it as a dead letter without running it; empty to apply it
+         */
+        public Member(final long position, final String transactionId, final Optional<String> idempotencyKey,
+                final String searchPath, final List<Write> writes, final Optional<DeadLetter> deadLetter) {
+            this(position, transactionId, idempotencyKey, searchPath, writes, deadLetter, Optional.empty());
+        }
+
         /** Validates the member and copies its writes. */
         public Member {
             Objects.requireNonNull(deadLetter, "deadLetter must not be null");
+            Objects.requireNonNull(expiry, "expiry must not be null");
             Objects.requireNonNull(transactionId, "transactionId must not be null");
             Objects.requireNonNull(idempotencyKey, "idempotencyKey must not be null");
             Objects.requireNonNull(searchPath, "searchPath must not be null");
             writes = List.copyOf(writes);
+        }
+    }
+
+    /**
+     * The deadline of a member: once it passed, the database keeps the member as the given dead letter at its turn
+     * instead of running it.
+     *
+     * @param deadline   the last moment the member may still run
+     * @param deadLetter the dead letter it is kept as after it
+     */
+    record Expiry(java.time.Instant deadline, DeadLetter deadLetter) {
+        /** Validates the expiry. */
+        public Expiry {
+            Objects.requireNonNull(deadline, "deadline must not be null");
+            Objects.requireNonNull(deadLetter, "deadLetter must not be null");
         }
     }
 

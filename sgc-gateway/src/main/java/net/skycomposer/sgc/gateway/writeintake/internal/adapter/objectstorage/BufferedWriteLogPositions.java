@@ -532,6 +532,9 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             return List.of();
         }
         final Halt halt = this.halts.get(id);
+        if (halt != null && position >= halt.position()) {
+            return List.of();
+        }
         final NavigableMap<Long, Committed> open = halt == null ? log : log.headMap(halt.position(), false);
         return open.tailMap(position, false).values().stream().limit(limit).toList();
     }

@@ -250,7 +250,7 @@ public class GrantSnapshotRefresherUseCaseAcceptanceTest {
         final GrantedWrite insert = new GrantedWrite(GrantedWrite.Kind.INSERT, this.schema, name,
                 List.of("id", "amount"), Set.of(), false, false, Set.of());
         return snapshot.refusal(SessionRole.of(role), insert, Instant.now(),
-                this.environment.getRequiredProperty(MAX_AGE, Duration.class)).map(refused -> refused.message());
+                this.environment.getRequiredProperty(MAX_AGE, Duration.class)).map(GrantRefusal::message);
     }
 
     private static void asTheDba(final String sql) throws SQLException {

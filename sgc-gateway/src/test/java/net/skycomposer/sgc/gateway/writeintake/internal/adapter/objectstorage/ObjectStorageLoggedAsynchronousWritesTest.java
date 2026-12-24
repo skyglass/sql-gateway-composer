@@ -143,6 +143,33 @@ class ObjectStorageLoggedAsynchronousWritesTest {
                 .isEqualTo("applied/rewind-bank/bank/2/4");
     }
 
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    @Test
+    void namesWhenTheInstanceGroupAcceptedTheOldestTransactionItsReferenceHasNotApplied(@TempDir final Path bucket) {
+        final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(positions),
+                new AtomicLong());
+        final java.time.Instant before = java.time.Instant.now().minusSeconds(1);
+        try (ObjectStorageBufferedWriteLog log = new ObjectStorageBufferedWriteLog(storage, group, positions,
+                new ObjectStorageBufferedWriteLog.Settings(Duration.ofMillis(1), 1, Duration.ofSeconds(2)),
+                task -> Thread.ofVirtual().start(task), new SimpleAsyncTaskScheduler())) {
+            for (final String id : List.of("1", "2")) {
+                log.append(deposit("transfers", id)).orTimeout(10, TimeUnit.SECONDS).join();
+            }
+        }
+        final ObjectStorageLoggedAsynchronousWrites logged = new ObjectStorageLoggedAsynchronousWrites(storage,
+                positions, group, Clock.systemUTC());
+
+        final Optional<java.time.Instant> oldest = logged.oldestUnapplied("rewind-bank", "transfers");
+        logged.applied("rewind-bank", "transfers", 2, List.of());
+
+        assertThat(oldest).hasValueSatisfying(accepted -> assertThat(accepted).isAfter(before)
+                .isBeforeOrEqualTo(java.time.Instant.now()));
+        assertThat(logged.oldestUnapplied("rewind-bank", "transfers")).isEmpty();
+        assertThat(logged.oldestUnapplied("rewind-bank", "archive")).isEmpty();
+    }
+
     private static AsynchronousTransaction deposit(final String schema, final String id) {
         return new AsynchronousTransaction("rewind-bank", schema, List.of(new AsynchronousTransaction.Write(
                 "INSERT INTO transfer (id, note) VALUES ($1, $2)", Arrays.asList(id, null))), Optional.empty(),

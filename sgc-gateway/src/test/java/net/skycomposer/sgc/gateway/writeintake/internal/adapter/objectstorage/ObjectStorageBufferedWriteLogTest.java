@@ -150,8 +150,8 @@ class ObjectStorageBufferedWriteLogTest {
             assertThat(pending).isNotDone();
         }
 
+        assertThat(pending).succeedsWithin(Duration.ofSeconds(5));
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
-        assertThat(pending).isCompleted();
         assertThat(storage.list("intake/")).hasSize(1);
     }
 

@@ -226,7 +226,7 @@ class KeycloakIdentityProviderTest {
 
     // [utest -> dsn~identity-provider-classifies-a-token~1]
     @Test
-    void tellsARefreshTokenAnOfflineTokenAndABoundOneFromAnAccessToken() throws Exception {
+    void tellsARefreshTokenAnOfflineTokenAndABoundOneFromAnAccessToken() {
         assertThat(this.provider.kind(refreshToken("Refresh", null))).isEqualTo(TokenKind.REFRESH_TOKEN);
         assertThat(this.provider.kind(refreshToken("Offline", null))).isEqualTo(TokenKind.REFRESH_TOKEN);
         assertThat(this.provider.kind(refreshToken("Refresh", Map.of("jkt", "thumbprint"))))

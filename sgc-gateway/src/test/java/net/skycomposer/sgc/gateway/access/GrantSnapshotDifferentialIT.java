@@ -27,6 +27,7 @@ import net.skycomposer.sgc.database.spi.ProviderSession;
 import net.skycomposer.sgc.database.spi.SchemaGrants;
 import net.skycomposer.sgc.database.spi.SessionRole;
 import net.skycomposer.sgc.database.spi.StructureCatalog;
+import net.skycomposer.sgc.gateway.access.domain.GrantRefusal;
 import net.skycomposer.sgc.gateway.access.domain.GrantSnapshot;
 import net.skycomposer.sgc.gateway.access.domain.GrantedWrite;
 import net.skycomposer.sgc.testsupport.SharedTestDatabase;
@@ -98,7 +99,7 @@ class GrantSnapshotDifferentialIT {
         final GrantedWrite write = new GrantedWrite(kind, this.schema, table, names(written), Set.copyOf(names(read)),
                 false, false, Set.of());
         final Optional<String> snapshot = snapshot().refusal(SessionRole.of(role(role)), write, Instant.now(),
-                Duration.ofMinutes(1)).map(refused -> refused.sqlState());
+                Duration.ofMinutes(1)).map(GrantRefusal::sqlState);
         assertThat(snapshot).as("the snapshot's decision on %s", sql)
                 .isEqualTo(postgresql(role(role), sql.formatted(this.schema)));
     }

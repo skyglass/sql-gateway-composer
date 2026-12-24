@@ -62,6 +62,12 @@
   change enters the schema's own log in object storage and reaches the reference and every subscriber once, in log
   order, with the same `now()` and `gen_random_uuid()` values. A constraint violation answers PostgreSQL's own SQLSTATE
   without the value; a damaged log chunk halts the log and turns readiness down until it is restored.
+* The apply of a transaction log watches itself: `sgc.buffer.apply.oldest-unapplied-age` shows how long each schema's
+  oldest unapplied transaction has waited, and `W-SGC-178` warns once when it passes
+  `sgc.gateway.buffer.apply.unapplied-age-limit`. A transaction that changes more rows than
+  `sgc.gateway.buffer.apply.max-changed-rows` becomes a dead letter at apply, and a write whose deadline passes while
+  its batch waits is never applied late.
+
 ## Features
 
 * GH-54: Probe Transaction Logs in Object Storage
@@ -88,6 +94,7 @@
 * GH-104: Create an Exclusive Replicable Virtual Schema
 * GH-106: Pin Non-Deterministic Values and Refuse What Cannot Be Replicated
 * GH-108: Commit Writes to the Transaction Log and Apply Them to PostgreSQL
+* GH-111: Batch the Apply of the Transaction Log and Isolate a Failing Transaction
 
 ## Bug Fixes
 

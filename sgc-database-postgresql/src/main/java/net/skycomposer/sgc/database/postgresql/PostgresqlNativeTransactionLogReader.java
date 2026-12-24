@@ -156,7 +156,7 @@ final class PostgresqlNativeTransactionLogReader implements NativeTransactionLog
                             this.connection.createStatement()) {
                 drop.setString(1, this.capture.name());
                 drop.executeQuery().close();
-                statement.execute("DROP PUBLICATION IF EXISTS " + quoted(this.capture.name()));
+                statement.execute(dropPublication(this.capture.name()));
             } catch (final SQLException exception) {
                 throw JdbcProviderSession.refused(exception);
             }
@@ -186,8 +186,12 @@ final class PostgresqlNativeTransactionLogReader implements NativeTransactionLog
             }
         }
 
+        private static String dropPublication(final String name) {
+            return "DROP PUBLICATION IF EXISTS " + quoted(name);
+        }
+
         private static String quoted(final String identifier) {
-            return '"' + identifier + '"';
+            return '"' + identifier.replace("\"", "\"\"") + '"';
         }
     }
 }

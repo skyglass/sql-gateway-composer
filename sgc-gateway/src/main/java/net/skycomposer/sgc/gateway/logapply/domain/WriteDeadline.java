@@ -38,4 +38,18 @@ public record WriteDeadline(String transactionId, Optional<Instant> deadline) {
                         + "longer deadline.")
                 .toString());
     }
+
+    /**
+     * @return the dead letter's message for a write whose deadline passes after its apply started, while its batch
+     *         waits to run it, which the database keeps at the write's turn; empty for a write without a deadline
+     */
+    // [impl -> dsn~buffered-asynchronous-writes~1]
+    public Optional<String> passedBeforeItsTurn() {
+        return this.deadline.map(passed -> ErrorMessage.warning(DeadLetterNotices.DEADLINE_CODE)
+                .message("The asynchronous transaction {{transaction}} was not applied: its deadline {{deadline}} "
+                        + "passed while its batch waited to apply it.", this.transactionId, passed)
+                .mitigation("Send the change again with a new idempotency key if it is still wanted, or give it a "
+                        + "longer deadline.")
+                .toString());
+    }
 }

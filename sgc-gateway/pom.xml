@@ -52,6 +52,12 @@
             <scope>runtime</scope>
         </dependency>
         <dependency>
+            <!-- The Keycloak plugin's token library, packaged with it; the Keycloak tests sign DPoP proofs with it. -->
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
             <groupId>net.skycomposer.sgc</groupId>
             <artifactId>sgc-object-storage</artifactId>
         </dependency>
@@ -248,12 +254,6 @@
             <!-- The Keycloak tests count the shared container through Docker's API. -->
             <groupId>com.github.docker-java</groupId>
             <artifactId>docker-java-api</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <!-- DPoP proofs and token checks of the Keycloak tests. -->
-            <groupId>com.nimbusds</groupId>
-            <artifactId>nimbus-jose-jwt</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

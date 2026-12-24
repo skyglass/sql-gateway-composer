@@ -188,6 +188,53 @@ class PostgresqlLogApplierSessionTest {
         assertThat(done.position()).isEqualTo(2);
     }
 
+    // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
+    // [utest -> dsn~buffered-asynchronous-writes~1]
+    @Test
+    void aMemberWhoseDeadlinePassedWhileItsBatchWaitedIsKeptAsADeadLetterWithoutRunningItsWrites() throws Exception {
+        final Write write = new Write("INSERT INTO transfer (id) VALUES ($1)", Arrays.asList("2"));
+        final LogApplier.DeadLetter late = new LogApplier.DeadLetter("57014", "W-SGC-139: late");
+        final Member expired = new Member(2, "tx-2", Optional.empty(), "\"transfers\"", List.of(write),
+                Optional.empty(), Optional.of(new LogApplier.Expiry(java.time.Instant.now().minusSeconds(1), late)));
+        final Member inTime = new Member(3, "tx-3", Optional.empty(), "\"transfers\"", List.of(write),
+                Optional.empty(), Optional.of(new LogApplier.Expiry(java.time.Instant.now().plusSeconds(60), late)));
+
+        final BatchApplied done = this.session.apply(new Batch("transfers", 9, List.of(member(1, "1"), expired,
+                inTime), false));
+
+        assertThat(done.members()).extracting(LogApplier.MemberApplied::outcome).containsExactly(Outcome.APPLIED,
+                Outcome.DEAD_LETTER, Outcome.APPLIED);
+        assertThat(done.members().get(1).sqlState()).contains("57014");
+        assertThat(done.members().get(1).message()).contains("W-SGC-139: late");
+        assertThat(this.executed).as("a savepoint for each member that ran").filteredOn(sql -> sql.equals(
+                "SAVEPOINT sgc_apply_member")).hasSize(2);
+        assertThat(done.position()).isEqualTo(3);
+    }
+
+    @Test
+    void aTransactionOverTheChangedRowLimitIsRolledBackAndKeptAsADeadLetter() throws Exception {
+        final Write write = new Write("UPDATE transfer SET note = $1", Arrays.asList("x"));
+        final Member twoWrites = new Member(2, "tx-2", Optional.empty(), "\"transfers\"", List.of(write, write));
+
+        final BatchApplied done = this.session.apply(new Batch("transfers", 9, List.of(member(1, "1"), twoWrites,
+                member(3, "3")), false, 1));
+
+        assertThat(done.members()).extracting(LogApplier.MemberApplied::outcome).containsExactly(Outcome.APPLIED,
+                Outcome.DEAD_LETTER, Outcome.APPLIED);
+        assertThat(done.members().get(1).sqlState()).contains(PostgresqlLogApplier.PROGRAM_LIMIT_EXCEEDED);
+        assertThat(done.members().get(1).message()).hasValueSatisfying(message -> assertThat(message)
+                .startsWith("E-PG-23").contains("2 rows").contains("max-changed-rows"));
+        assertThat(this.executed).contains("ROLLBACK TO SAVEPOINT sgc_apply_member");
+        assertThat(done.position()).isEqualTo(3);
+    }
+
+    @Test
+    void refusesABatchWithoutAPositiveLimitOfChangedRows() {
+        final List<Member> members = List.of(member(1, "1"));
+        assertThatThrownBy(() -> new Batch("transfers", 9, members, false, 0))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("changed rows");
+    }
+
     @Test
     void aMemberTheGatewayDecidedIsKeptAsADeadLetterWithoutRunning() throws Exception {
         final Member expired = new Member(2, "tx-2", Optional.of("pay-2"), "\"transfers\"", member(2, "2").writes(),
