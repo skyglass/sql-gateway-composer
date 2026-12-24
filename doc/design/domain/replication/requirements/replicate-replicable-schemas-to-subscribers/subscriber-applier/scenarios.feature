@@ -55,3 +55,35 @@ Feature: subscriber-applier
       | damage  |
       | changed |
       | removed |
+
+  @pending @id:scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1
+  # Covers: req~replicate-replicable-schemas-to-subscribers~1
+  # Covers: uc~replication.subscriber-applier~1
+  Scenario: Catch up a database that is behind by more transactions than the outcomes the gateway keeps
+    Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
+    And the instance group keeps the outcomes of 3 transactions
+    And "rewind-bank-copy" does not answer
+    And teller wrote five transfers through the gateway, and "rewind-bank" refused the second as a dead letter
+    When the gateway instances restart from their snapshot, and "rewind-bank-copy" answers again
+    Then "rewind-bank-copy" applies the other four transfers once, in log order, and skips the second
+    And "rewind-bank-copy" holds the same rows as "rewind-bank"
+
+  @pending @id:scn~replication.subscriber-applier-halts-a-database-at-a-failure-the-reference-did-not-have~1
+  # Covers: req~replicate-replicable-schemas-to-subscribers~1
+  # Covers: uc~replication.subscriber-applier~1
+  Scenario: Halt a database at a transaction it fails that the reference applied
+    Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
+    And the DBA inserted the transfer 12 into "bank.transfers" of "rewind-bank-copy" by hand
+    When teller writes the transfers 11, 12, and 13 through the gateway
+    Then "rewind-bank" applies all three
+    And "rewind-bank-copy" applies the transfer 11, keeps no dead letter, and stops before the transfer 12
+    And the gateway logs a warning code naming "rewind-bank-copy", schema "bank", the position of the transfer 12, and SQLSTATE "23505", with its mitigation
+
+  @pending @id:scn~replication.subscriber-applier-resumes-a-halted-database~1
+  # Covers: req~replicate-replicable-schemas-to-subscribers~1
+  # Covers: uc~replication.subscriber-applier~1
+  Scenario: Apply on from the halt once the copy is repaired
+    Given "rewind-bank-copy" halted its apply of schema "bank" before the transfer 12
+    And the DBA removed the hand-made transfer 12 from "rewind-bank-copy"
+    When administrator "ada" resumes "rewind-bank-copy" for schema "bank"
+    Then "rewind-bank-copy" applies the transfers 12 and 13 once, in log order, and holds the same rows as "rewind-bank"

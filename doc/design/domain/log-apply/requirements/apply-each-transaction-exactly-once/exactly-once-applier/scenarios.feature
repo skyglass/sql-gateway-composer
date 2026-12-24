@@ -48,3 +48,26 @@ Feature: exactly-once-applier
     And instance "gw-1" stopped right after "rewind-bank-copy" committed transfers 11 to 13
     When instance "gw-2", the new leader, runs the apply
     Then the recorded batches of "rewind-bank-copy" cover each of transfers 11 to 15 once, with no gap
+
+  @pending @id:scn~log-apply.exactly-once-applier-makes-no-dead-letter-of-an-outage~1
+  # Covers: req~apply-each-transaction-exactly-once~1
+  # Covers: uc~log-apply.exactly-once-applier~1
+  Scenario Outline: Keep no dead letter when the apply stops for a reason other than a data error
+    Given teller wrote a deposit into "bank.deposit" through the gateway
+    When the apply on "rewind-bank" stops because <cause>
+    Then the deposit is not a dead letter, and the applied position stays before it
+    And once <recovery>, the deposit is applied once
+
+    Examples:
+      | cause                              | recovery                    |
+      | the database does not answer       | the database answers again  |
+      | a new leader applied with a higher term | the new leader applies the log |
+
+  @pending @id:scn~log-apply.exactly-once-applier-keeps-a-repeated-dead-letter-once~1
+  # Covers: req~apply-each-transaction-exactly-once~1
+  # Covers: uc~log-apply.exactly-once-applier~1
+  Scenario: Keep one dead letter when its commit is repeated after a crash
+    Given teller wrote a deposit that "rewind-bank" refuses with a key violation
+    And the gateway instance stopped after the dead letter was committed and before its outcome was recorded
+    When the next leader applies the log
+    Then the deposit has one dead letter on "rewind-bank", and the transactions after it are applied once
