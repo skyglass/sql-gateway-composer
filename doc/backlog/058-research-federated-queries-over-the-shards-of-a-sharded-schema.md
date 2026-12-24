@@ -31,6 +31,24 @@ design, its limits, and its cost (maintainer, 2026-12-24).
     `define-and-prove-the-products-quality-goals-on-load-profiles`, and the limits and backpressure it needs.
 * **Alternatives to compare:** merging in the gateway; a federation in the database (a foreign-data wrapper over the
   shards); and an analytical copy of all shards outside the gateway, which keeps the gateway free of global queries.
+* **Which store answers which global question (maintainer, 2026-12-24):** the research weighs the three kinds of
+  stores by what they do well and badly, and proposes which global questions each one should answer:
+  * *Row-oriented relational shards* (PostgreSQL) are strong at transactions and point reads on one node and scale up
+    well; across shards, joins and transactional guarantees get hard, so a federated read over them suits filters,
+    projections, and merges of small per-shard results, not join-heavy or wide-scan questions.
+  * *A columnar analytical copy* is strong at aggregations that scan a few columns of very many rows, up to petabytes,
+    best on denormalized or star-schema tables; it is weak at join-heavy, low-latency, transactional access. A copy fed
+    by every shard's transaction log could answer the global analytical questions while the shards keep the
+    transactions; the research measures its freshness (how far behind the shard logs it is) and its load on the apply.
+  * *A graph store* encodes meaning in relationships, so sharding it fragments its topology: a traversal crosses shard
+    boundaries, a missing shard yields a structurally incomplete result, and inference over the whole graph costs more;
+    graph stores that put semantic correctness first choose consistency over availability. The research asks whether a
+    shard key can keep a connected part of the graph (an aggregate and its relationships) on one shard, which
+    traversals still cross shards, and whether such questions need an unsharded graph copy instead of a federation;
+    a federated traversal never answers with a partial graph unless it names the missing shards.
+  * The client library, Semantic Graph Composer, writes aggregates and their relationships through the gateway, so the
+    research checks which of its queries a sharded schema keeps on one shard and which would need a federation or a
+    copy.
 
 ## Scope
 
@@ -51,6 +69,9 @@ design, its limits, and its cost (maintainer, 2026-12-24).
 * The report answers each question of the design with a measurement or a prototype on two shards, names what a
   federated read sees, which queries it answers or refuses, and how a missing shard is shown.
 * The report compares the three alternatives by consistency, cost, and complexity, and recommends one with its limits.
+* The report measures one workload of each kind, an analytical aggregation, a join across shard keys, and a
+  relationship traversal across shards, against federated reads over the shards, a columnar copy, and a graph copy, and
+  states for each kind of global question which store should answer it and how fresh its answer is.
 * A proposed ADR records the recommendation, and the maintainer's decision is recorded with it.
 
 ## Tasks

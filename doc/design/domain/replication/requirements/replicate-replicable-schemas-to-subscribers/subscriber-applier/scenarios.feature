@@ -56,12 +56,12 @@ Feature: subscriber-applier
       | changed |
       | removed |
 
-  @pending @id:scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1
+  @id:scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1
-  Scenario: Catch up a database that is behind by more transactions than the outcomes the gateway keeps
+  # Needs: at
+  Scenario: Catch up a database by the reference's exclusions alone, also after a restart from the snapshot
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
-    And the instance group keeps the outcomes of 3 transactions
     And "rewind-bank-copy" does not answer
     And teller wrote five transfers through the gateway, and "rewind-bank" refused the second as a dead letter
     When the gateway instances restart from their snapshot, and "rewind-bank-copy" answers again

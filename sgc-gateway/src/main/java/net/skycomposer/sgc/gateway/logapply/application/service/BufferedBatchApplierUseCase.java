@@ -442,9 +442,32 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
         if (position >= schemaLog.lastPosition() || batches >= MAX_BATCHES_PER_RUN) {
             return List.of();
         }
-        return run.follows() ? decidedPrefix(this.log.afterFromStorage(schemaLog.reference(), schemaLog.schema(),
-                position, this.limits.maxTransactions()), run.decided())
-                : this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
+        if (!run.follows()) {
+            return this.log.after(schemaLog.reference(), schemaLog.schema(), position, this.limits.maxTransactions());
+        }
+        final List<Logged> read = this.log.afterFromStorage(schemaLog.reference(), schemaLog.schema(), position,
+                this.limits.maxTransactions());
+        decideByExclusions(schemaLog, read, run.decided());
+        return decidedPrefix(read, run.decided());
+    }
+
+    /**
+     * Decides each transaction the reference applied up to its applied position by the reference's exclusions alone, so
+     * a follower however far behind never needs an outcome the instance group no longer keeps: excluded is a dead
+     * letter with the reference's SQLSTATE, anything else is applied.
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
+    private void decideByExclusions(final SchemaLog schemaLog, final List<Logged> read,
+            final Map<Long, LogApplier.TransactionOutcome> decided) {
+        final long referenceApplied = this.log.appliedPosition(schemaLog.reference(), schemaLog.schema());
+        final Map<Long, String> exclusions = this.log.exclusions(schemaLog.reference(), schemaLog.schema());
+        for (final Logged logged : read) {
+            if (logged.position() <= referenceApplied) {
+                decided.putIfAbsent(logged.position(), new LogApplier.TransactionOutcome(logged.position(),
+                        logged.transactionId(), logged.idempotencyKey(), List.of(),
+                        Optional.ofNullable(exclusions.get(logged.position()))));
+            }
+        }
     }
 
     /** Applies a batch of the transactions to the database, counts it, and reports a buffered schema's position. */

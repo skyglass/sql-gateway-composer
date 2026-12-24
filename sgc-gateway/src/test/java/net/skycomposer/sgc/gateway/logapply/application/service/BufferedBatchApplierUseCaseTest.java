@@ -27,6 +27,7 @@ class BufferedBatchApplierUseCaseTest {
     private final List<String> refusedAt = new ArrayList<>();
     private Optional<LogApplier.Stop> stopAtSecondBatch = Optional.empty();
     private Optional<LogApplier.Stop> stopEveryBatch = Optional.empty();
+    private final Map<Long, String> excludedByReference = new java.util.HashMap<>();
     private final List<String> unreachable = new ArrayList<>();
     private final List<LogApplier.TransactionOutcome> kept = new ArrayList<>();
     private final List<LogApplier.Member> followed = new ArrayList<>();
@@ -86,6 +87,11 @@ class BufferedBatchApplierUseCaseTest {
         @Override
         public List<LogApplier.TransactionOutcome> outcomes(final String reference, final String schema) {
             return List.of();
+        }
+
+        @Override
+        public Map<Long, String> exclusions(final String reference, final String schema) {
+            return excludedByReference;
         }
     };
 
@@ -417,6 +423,25 @@ class BufferedBatchApplierUseCaseTest {
         assertThat(run.applied()).isEqualTo(8);
         assertThat(this.reported).containsExactly("rewind-bank/bank@4");
         assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L, 4L);
+    }
+
+    // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
+    @Test
+    void aFollowerDecidesByTheReferencesExclusionsAloneOnceTheOutcomesAreForgotten() {
+        this.lastPositions.put("rewind-bank/bank", 4L);
+        this.applied.put("rewind-bank/bank", 4L);
+        this.groupApplied.put("rewind-bank/bank", 4L);
+        this.excludedByReference.put(2L, "23505");
+
+        exclusiveApplier().applyAll();
+
+        assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 4L);
+        assertThat(this.batches.stream().flatMap(batch -> batch.members().stream()))
+                .extracting(LogApplier.Member::position, member -> member.deadLetter().map(LogApplier.DeadLetter::sqlState))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(1L, Optional.empty()),
+                        org.assertj.core.groups.Tuple.tuple(2L, Optional.of("23505")),
+                        org.assertj.core.groups.Tuple.tuple(3L, Optional.empty()),
+                        org.assertj.core.groups.Tuple.tuple(4L, Optional.empty()));
     }
 
     // [utest -> dsn~exclusive-replicable-virtual-schemas~1]

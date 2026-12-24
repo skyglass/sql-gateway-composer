@@ -43,6 +43,7 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     private net.skycomposer.sgc.testsupport.CapturedLog halts;
     /** The transfer the DBA inserted into the copy by hand, which the scenario's end removes again; 0 for none. */
     private int handMade;
+    private boolean refusedDuplicate;
 
     SubscriberApplierUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
             final ExclusiveWriteSubmitterUseCaseAcceptanceTest submitter,
@@ -340,6 +341,54 @@ public class SubscriberApplierUseCaseAcceptanceTest {
                         && message.contains("position " + position) && message.contains(sqlState)
                         && message.contains("removing a row written there by hand"))
                 .count();
+    }
+
+    @Given("teller wrote five transfers through the gateway, and {string} refused the second as a dead letter")
+    public void tellerWroteFiveTransfersAndTheSecondIsRefused(final String reference) throws SQLException {
+        assertThat(reference).isEqualTo(REFERENCE);
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE);
+        for (final int number : List.of(21, 21, 23, 24, 25)) {
+            final ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written = this.pinner.run(TELLER,
+                    "INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('" + transfer(number) + "', "
+                            + number + ", now())");
+            if (this.refusedDuplicate) {
+                assertThat((Throwable) written.error()).isNull();
+            } else if (written.error() != null) {
+                assertThat(written.error().getSQLState()).isEqualTo("23505");
+                this.refusedDuplicate = true;
+            }
+        }
+        assertThat(this.refusedDuplicate).as("the second transfer is refused").isTrue();
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE))
+                        .isEqualTo(this.before + 5));
+    }
+
+    // [at -> scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1]
+    @When("the gateway instances restart from their snapshot, and {string} answers again")
+    public void theInstancesRestartFromTheirSnapshot(final String database) throws SQLException {
+        final net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.BufferedWriteLogPositions
+                positions = this.application.getBean(
+                        net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.BufferedWriteLogPositions
+                                .class);
+        positions.restore(positions.snapshot());
+        this.submitter.answersAgain(database);
+    }
+
+    @Then("{string} applies the other four transfers once, in log order, and skips the second")
+    public void itAppliesTheOtherFour(final String database) {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                    .isEqualTo(this.before + 5);
+            assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                    "SELECT string_agg(amount::text, ',' ORDER BY xmin::text::bigint, amount) FROM bank.transfers"))
+                    .isEqualTo("21,23,24,25");
+        });
+    }
+
+    @Then("{string} holds the same rows as {string}")
+    public void itHoldsTheSameRows(final String database, final String reference) {
+        ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, database, 4);
     }
 
     @Given("{string} halted its apply of schema {string} before the transfer {int}")

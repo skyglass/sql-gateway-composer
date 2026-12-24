@@ -59,6 +59,11 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         return this.positions.outcomes(reference, schema);
     }
 
+    @Override
+    public java.util.Map<Long, String> exclusions(final String reference, final String schema) {
+        return this.positions.exclusions(reference, schema);
+    }
+
     /**
      * @return the idempotency key of an applied position's entry: its position, and the last outcome it carries, so an
      *         entry with newer outcomes of a position that did not move, while a database is behind, still takes
