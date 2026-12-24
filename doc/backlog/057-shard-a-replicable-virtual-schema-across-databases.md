@@ -40,6 +40,10 @@ than one shard, such as a global analytical query; every other schema stays unsh
   gateway), and why a schema that needs them stays unsharded.
 * **Fixed shards first:** the number of shards and their placement are fixed at the declaration; moving or splitting a
   shard, and rebalancing, are a later issue.
+* **Open for the ADR of this issue (cross-project handoff, maintainer, 2026-12-24: "confirm all"):** tables copied to every shard (written once through the gateway and
+  applied by every shard's databases, either on a log of their own or on each shard's log), so a join of a sharded
+  table to shared reference data runs on one shard; and a placement of a named partition (a bounded context, an owner,
+  a tenant) on a chosen shard besides the stable hash of the shard key, so a whole subgraph stays on one shard.
 * **Not chosen:** hidden sharding that spreads one global log over the databases, which keeps cross-shard queries but
   makes every database a part of every transaction; and federated queries across the shards by default, which need a
   global model the gateway does not keep. Both trade the isolation the sharding is for; a federated read by explicit
@@ -75,6 +79,11 @@ than one shard, such as a global analytical query; every other schema stays unsh
 * Each shard's log keeps its own order, checksum, and dead letters, and a replay of one shard rebuilds only its rows.
 * The user guide explains when a schema may be sharded, the guarantee its owner gives, and how to answer a question
   that spans the shards without the gateway.
+* An `UPDATE` that changes a row's shard key is refused with an error code and a mitigation (a delete and an insert as
+  two transactions, or a move by request in the later rebalancing issue), and changes no shard; a write that names a
+  partition or shard the declaration does not have is refused, never created on the fly (cross-project handoff, maintainer, 2026-12-24: "confirm all").
+* The apply's gauges, such as `sgc.buffer.apply.oldest-unapplied-age`, exist per shard, so a shard's owner watches its
+  own shard's lag (cross-project handoff, maintainer, 2026-12-24: "confirm all").
 
 ## Tasks
 

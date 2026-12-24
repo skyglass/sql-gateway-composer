@@ -29,6 +29,9 @@ design, its limits, and its cost (maintainer, 2026-12-24).
   * how the database still authorizes: each shard checks the client's own login and grants (ADR-58, ADR-61);
   * the memory and time of a merge in the gateway on the load profiles of
     `define-and-prove-the-products-quality-goals-on-load-profiles`, and the limits and backpressure it needs.
+* **A point read by key as its own class (cross-project handoff, maintainer, 2026-12-24: "confirm all"):** following one reference to a row of another shard by its key
+  needs no merge and no consistent cut beyond that row's applied position; the research measures it apart from
+  fan-out reads with a merge.
 * **Alternatives to compare:** merging in the gateway; a federation in the database (a foreign-data wrapper over the
   shards); and an analytical copy of all shards outside the gateway, which keeps the gateway free of global queries.
 * **Which store answers which global question (maintainer, 2026-12-24):** the research weighs the three kinds of
