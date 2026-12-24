@@ -85,10 +85,8 @@ public class DeadLetterRetrierUseCase {
 
     private Optional<Found> find(final String reference, final String transactionId) throws ProviderException {
         for (final Map.Entry<String, List<String>> exclusive : this.exclusives.databases().entrySet()) {
-            if (!exclusive.getValue().contains(reference)) {
-                continue;
-            }
-            final Optional<LogApplier.ApplySession> opened = this.appliers.open(reference);
+            final Optional<LogApplier.ApplySession> opened = exclusive.getValue().contains(reference)
+                    ? this.appliers.open(reference) : Optional.empty();
             if (opened.isEmpty()) {
                 continue;
             }

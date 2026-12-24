@@ -412,7 +412,7 @@ public class SubscriberApplierUseCaseAcceptanceTest {
 
     @Then("{string} applies the transfers {int} and {int} once, in log order, and holds the same rows as {string}")
     public void itAppliesOnOnceRepaired(final String database, final int first, final int second,
-            final String reference) throws SQLException {
+            final String reference) {
         assertThat(List.of(first, second)).containsExactly(12, 13);
         ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, database, 3);
         Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->

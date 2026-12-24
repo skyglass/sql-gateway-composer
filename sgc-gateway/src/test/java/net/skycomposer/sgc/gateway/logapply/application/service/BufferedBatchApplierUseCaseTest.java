@@ -255,11 +255,11 @@ class BufferedBatchApplierUseCaseTest {
     void warnsOncePerPositionOfADatabasesRefusalAndAgainOnceItGotPastIt() {
         final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(
                 BufferedBatchApplierUseCase.class.getName());
-        final List<String> log = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
         final java.util.logging.Handler handler = new java.util.logging.Handler() {
             @Override
             public void publish(final java.util.logging.LogRecord entry) {
-                log.add(entry.getMessage());
+                logged.add(entry.getMessage());
             }
 
             @Override
@@ -280,7 +280,7 @@ class BufferedBatchApplierUseCaseTest {
             final BufferedBatchApplierUseCase.Run refused = this.applier.applyAll();
             this.applier.applyAll();
             assertThat(refused.conflicts()).isZero();
-            assertThat(refusals(log)).singleElement().asString().contains("position 1").contains("'23505'")
+            assertThat(refusals(logged)).singleElement().asString().contains("position 1").contains("'23505'")
                     .contains("'transfers'").contains("removing a row written there by hand");
 
             this.stopEveryBatch = Optional.empty();
@@ -288,15 +288,15 @@ class BufferedBatchApplierUseCaseTest {
             this.lastPositions.put("rewind-bank/transfers", 6L);
             this.stopEveryBatch = Optional.of(new LogApplier.Stop(LogApplier.StopKind.REFUSED, 5, "23505"));
             this.applier.applyAll();
-            assertThat(refusals(log)).hasSize(2);
+            assertThat(refusals(logged)).hasSize(2);
         } finally {
             logger.removeHandler(handler);
             logger.setUseParentHandlers(true);
         }
     }
 
-    private static List<String> refusals(final List<String> log) {
-        return log.stream().filter(message -> message.startsWith("W-SGC-180:")).toList();
+    private static List<String> refusals(final List<String> logged) {
+        return logged.stream().filter(message -> message.startsWith("W-SGC-180:")).toList();
     }
 
     @Test

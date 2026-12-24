@@ -76,7 +76,7 @@ public class DeadLetterRetrierUseCaseAcceptanceTest {
     // [at -> scn~log-apply.dead-letter-retrier-applies-a-repaired-dead-letter-once-on-every-database~1]
     // [at -> scn~log-apply.dead-letter-retrier-keeps-a-failed-retry-as-a-dead-letter-of-its-own~1]
     @When("teller, a writer of schema {string}, runs {string} for the transfer {int}")
-    public void aWriterRetries(final String schema, final String statement, final int number) throws SQLException {
+    public void aWriterRetries(final String schema, final String statement, final int number) {
         assertThat(List.of(schema, statement)).containsExactly("bank", "RETRY GATEWAY DEAD LETTER");
         tellerRetries(TELLER, number);
     }

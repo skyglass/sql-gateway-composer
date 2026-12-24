@@ -127,7 +127,9 @@ public class DeadLetterPurgerUseCaseAcceptanceTest {
         assertThat(this.refused.getMessage()).startsWith("E-SGC-183:")
                 .contains("sgc.gateway.apply.dead-letter-alert-age", "sgc.gateway.apply.dead-letter-retention",
                         "Set sgc.gateway.apply.dead-letter-alert-age shorter");
-        assertThatThrownBy(() -> new DeadLetterPurgerUseCase.Ages(Duration.ofDays(7), Duration.ofDays(8)))
+        final Duration week = Duration.ofDays(7);
+        final Duration longer = Duration.ofDays(8);
+        assertThatThrownBy(() -> new DeadLetterPurgerUseCase.Ages(week, longer))
                 .isInstanceOf(IllegalStateException.class);
     }
 

@@ -50,12 +50,14 @@ class DeadLetterPurgeJobTest {
         assertThat(registration).isNotNull();
         assertThat(registered).containsExactly(new LeaderJobSettings(DeadLetterPurgeJob.NAME, Duration.ofHours(1),
                 Duration.ofHours(3)));
-        jobs.getFirst().run();
+        final LeaderJob purge = jobs.getFirst();
+        purge.run();
         unreachable.add("rewind-bank");
-        assertThatThrownBy(() -> jobs.getFirst().run()).isInstanceOf(LeaderJobFailure.class)
-                .hasMessageContaining("rewind-bank");
-        assertThatThrownBy(() -> job.deadLetterPurgerUseCase(log, appliers, exclusives, mock(ApplyMetrics.class),
-                Duration.ofDays(3), Duration.ofDays(3))).isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(purge::run).isInstanceOf(LeaderJobFailure.class).hasMessageContaining("rewind-bank");
+        final ApplyMetrics metrics = mock(ApplyMetrics.class);
+        final Duration threeDays = Duration.ofDays(3);
+        assertThatThrownBy(() -> job.deadLetterPurgerUseCase(log, appliers, exclusives, metrics, threeDays,
+                threeDays)).isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("E-SGC-183:");
     }
 }

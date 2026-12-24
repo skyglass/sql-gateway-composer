@@ -136,7 +136,7 @@ class DeadLetterPurgerUseCaseTest {
         assertThat(this.forgotten).containsExactly("rewind-bank/bank [4]");
         assertThat(this.asked).contains("delete rewind-bank/bank 2026-12-17T10:00:00Z",
                 "count rewind-bank-copy/bank 2026-12-21T10:00:00Z", "delete rewind-bank/ledger 2026-12-17T10:00:00Z")
-                .noneMatch(asked -> asked.contains("rewind-bank-copy/ledger"));
+                .noneMatch(entry -> entry.contains("rewind-bank-copy/ledger"));
     }
 
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
@@ -144,7 +144,8 @@ class DeadLetterPurgerUseCaseTest {
     void namesTheDatabasesItCouldNotReachAndRefusesAnAlertAgeNotShorterThanTheRetention() {
         this.unreachable.add("rewind-bank-copy");
         assertThat(purger().purge().failures()).containsExactly("rewind-bank-copy");
-        assertThatThrownBy(() -> new DeadLetterPurgerUseCase.Ages(Duration.ofDays(7), Duration.ofDays(7)))
+        final Duration week = Duration.ofDays(7);
+        assertThatThrownBy(() -> new DeadLetterPurgerUseCase.Ages(week, week))
                 .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("E-SGC-183:");
     }
 }

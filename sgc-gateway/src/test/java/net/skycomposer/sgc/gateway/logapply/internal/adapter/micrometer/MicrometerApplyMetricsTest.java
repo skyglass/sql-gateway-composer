@@ -30,13 +30,11 @@ class MicrometerApplyMetricsTest {
                 .gauge().value()).isZero();
         assertThat(this.registry.get(MicrometerApplyMetrics.OVERDUE_DEAD_LETTERS).tag("reference",
                 "rewind-bank-copy").gauge().value()).isOne();
-        new net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics() {
-            @Override
-            public void batch(final String reference, final String schema, final BatchApplied applied,
-                    final Duration duration) {
-                // only the defaults
-            }
-        }.overdueDeadLetters("rewind-bank", 1);
+        final net.skycomposer.sgc.gateway.logapply.application.port.ApplyMetrics defaults = (reference, schema,
+                applied, duration) -> {
+            // only the defaults
+        };
+        defaults.overdueDeadLetters("rewind-bank", 1);
     }
 
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]

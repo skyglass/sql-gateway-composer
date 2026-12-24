@@ -1,4 +1,4 @@
-# Keep a Dead-Letter Log of the Transaction Log's Apply
+# GH-113 Keep a Dead-Letter Log of the Transaction Log's Apply
 
 **Milestone:** OS-1
 
@@ -102,14 +102,30 @@ the subscriber, and both skip the same deposit.
 - [x] Retry a dead letter by appending its writes.
 - [x] Delete dead letters after the retention.
 - [x] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
 
 ## Trace Targets
 
 * req~apply-each-transaction-exactly-once~1 (A2, the first criterion)
 * req~replicate-replicable-schemas-to-subscribers~1 (G1, G2)
-* req~retry-a-dead-letter-of-the-transaction-log~1 (G4, `proposed`)
-* req~delete-dead-letters-after-their-retention~1 (A3, `proposed`)
+* req~retry-a-dead-letter-of-the-transaction-log~1 (G4)
+* req~delete-dead-letters-after-their-retention~1 (A3)
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| A transaction the reference refuses with a data error is a dead letter, the deposits after it commit, and every database skips it | `scn~log-apply.buffered-batch-applier-dead-letters-a-failing-transaction~1`; `scn~replication.subscriber-applier-applies-the-log-to-every-database-of-an-exclusive-schema~1`; `PostgresqlLogApplierIT.keepsAFailingTransactionAsADeadLetter` (9 of 9) | Verified |
+| A subscriber that was down past the kept outcomes catches up, skips the same dead letters, and applies everything else; the exclusions survive a restart from the snapshot (G1) | `scn~replication.subscriber-applier-catches-up-past-the-kept-outcomes~1` (five transfers, a restart from the snapshot); `BufferedBatchApplierUseCaseTest.aFollowerDecidesByTheReferencesExclusionsAloneOnceTheOutcomesAreForgotten`; `BufferedWriteLogPositionsTest.keepsTheReferencesExclusionsBeyondTheKeptOutcomesAndInItsSnapshot` (snapshot format 11) | Verified |
+| A subscriber that fails a transaction the reference applied halts at that position with a warning code and its mitigation, keeps no dead letter of its own, tries it again every apply period, and applies on once repaired (G2) | `scn~replication.subscriber-applier-halts-a-database-at-a-failure-the-reference-did-not-have~1` (one `W-SGC-180`, no dead letter on the copy); `scn~replication.subscriber-applier-resumes-a-halted-database~1`; the subscriber-applier feature, 8 of 8 | Verified |
+| An outage or an outdated fence never makes a dead letter; a repeated dead letter is kept once (A2) | `scn~log-apply.exactly-once-applier-makes-no-dead-letter-of-an-outage~1` (both causes: the database does not answer, a former leader's apply); `scn~log-apply.exactly-once-applier-keeps-a-repeated-dead-letter-once~1`; the exactly-once feature, 7 of 7 | Verified |
+| `RETRY GATEWAY DEAD LETTER` applies a repaired dead letter's writes once on every database, in log order; a second retry adds nothing (G4) | the four scenarios of `dead-letter-retrier` (`scn~log-apply.dead-letter-retrier-applies-a-repaired-dead-letter-once-on-every-database~1`, `-adds-nothing-on-a-second-retry~1`, `-keeps-a-failed-retry-as-a-dead-letter-of-its-own~1`, `-refuses-a-login-that-may-not-write-the-schema~1`); `DeadLetterRetrierUseCaseTest`; `ReplicatedWritePinnerUseCaseTest.admitsARetrysWritesAsTheAdministratorsOwnAndAppendsThemUnderItsKey`; `AntlrGatewayStatementParserTest.recognizesTheRetryOfADeadLetter` | Verified |
+| Dead letters older than the retention are deleted with their exclusions, the overdue gauge counts those past the alert age, and a start with an alert age not shorter than the retention is refused (A3) | the three scenarios of `dead-letter-purger` (`scn~log-apply.dead-letter-purger-deletes-a-dead-letter-older-than-the-retention~1`, `-counts-the-dead-letters-past-the-alert-age~1`, `-refuses-an-alert-age-not-shorter-than-the-retention~1`, `E-SGC-183`); `DeadLetterPurgerUseCaseTest`; `DeadLetterPurgeJobTest`; `BufferedWriteLogPositionsTest.forgetsAnExclusionOnlyOnceEveryDatabaseAppliedPastIt`; `PostgresqlLogApplierIT` (delete and count) | Verified |
+
+Checks: `scripts/local-ci.sh --affected` ran once (9.4 min) and stopped at one Cucumber error of 267, an existing race of the grant
+read interval; after the fix, the recheck passed: 1023 unit tests, every non-`Slow` integration test of the three modules,
+267 Cucumber scenarios; the unit coverage of the 23 changed classes is 91.4% (gate 90%); Grype found no vulnerability;
+Sonar's 15 findings of the pull request's code are fixed, and its last analysis has 0 open issues and 0 hotspots.
 
 ## Planning Audit
 

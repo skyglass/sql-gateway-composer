@@ -321,14 +321,6 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     }
 
     /**
-     * Halts a schema's log at a missing or changed batch object, or lifts its halt at that object, as the instance
-     * group committed it; a halt at a later position than the current one changes nothing.
-     *
-     * @param halt   the halt
-     * @param lifted whether the object is back as it was committed
-     */
-    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
-    /**
      * Forgets the reference's exclusions at the positions of its deleted dead letters, each only once every database
      * of the log applied past it, so no database that is behind ever loses a decision it still needs.
      *
@@ -350,6 +342,14 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
     }
 
+    /**
+     * Halts a schema's log at a missing or changed batch object, or lifts its halt at that object, as the instance
+     * group committed it; a halt at a later position than the current one changes nothing.
+     *
+     * @param halt   the halt
+     * @param lifted whether the object is back as it was committed
+     */
+    // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
     synchronized void halted(final Halt halt, final boolean lifted) {
         final LogId log = new LogId(halt.reference(), halt.schema());
         final Halt current = this.halts.get(log);
@@ -651,11 +651,6 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     /**
      * @param reference the schema's reference
      * @param schema    the schema
-     * @return the kept outcomes of the schema's transactions, in position order
-     */
-    /**
-     * @param reference the schema's reference
-     * @param schema    the schema
      * @return the SQLSTATE of each transaction of the log its reference kept as a dead letter, by position
      */
     // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
@@ -663,6 +658,11 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         return Map.copyOf(this.exclusions.getOrDefault(new LogId(reference, schema), new TreeMap<>()));
     }
 
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return the kept outcomes of the schema's transactions, in position order
+     */
     synchronized List<LogApplier.TransactionOutcome> outcomes(final String reference, final String schema) {
         final LogId log = new LogId(reference, schema);
         return this.outcomes.entrySet().stream().filter(outcome -> outcome.getKey().log().equals(log))
@@ -857,10 +857,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             readAcceptanceTimes(in);
         }
         if (format >= 9) {
-            final int count = in.readInt();
-            for (int number = 0; number < count; ++number) {
-                this.ended.add(IntakeBatch.readText(in));
-            }
+            readEnded(in);
         }
         if (format >= 10) {
             final int count = in.readInt();
@@ -874,11 +871,24 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
             }
         }
         if (format >= 11) {
-            final int excluded = in.readInt();
-            for (int number = 0; number < excluded; ++number) {
-                final LogId log = new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in));
-                this.exclusions.computeIfAbsent(log, key -> new TreeMap<>()).put(in.readLong(), IntakeBatch.readText(in));
-            }
+            readExclusions(in);
+        }
+    }
+
+    /** Reads the logs whose registration ended, which format 9 added. */
+    private void readEnded(final DataInputStream in) throws IOException {
+        final int count = in.readInt();
+        for (int number = 0; number < count; ++number) {
+            this.ended.add(IntakeBatch.readText(in));
+        }
+    }
+
+    /** Reads the reference's exclusions of each log, which format 11 added. */
+    private void readExclusions(final DataInputStream in) throws IOException {
+        final int excluded = in.readInt();
+        for (int number = 0; number < excluded; ++number) {
+            final LogId log = new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in));
+            this.exclusions.computeIfAbsent(log, key -> new TreeMap<>()).put(in.readLong(), IntakeBatch.readText(in));
         }
     }
 

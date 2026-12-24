@@ -33,6 +33,7 @@ final class PostgresqlLogApplier implements LogApplier {
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final Set<String> CONFLICTS = Set.of("40001", "40P01", LOCK_NOT_AVAILABLE);
     private static final String MEMBER = "sgc_apply_member";
+    private static final String ROLLBACK_MEMBER = "ROLLBACK TO SAVEPOINT " + MEMBER;
     private static final String WRITE = "sgc_apply_write";
     private static final String CREATE_TABLE = "CREATE TABLE IF NOT EXISTS ";
     /** PostgreSQL's SQLSTATE of a limit a statement exceeded, which a transaction over the changed-row limit gets. */
@@ -405,7 +406,7 @@ final class PostgresqlLogApplier implements LogApplier {
                     if (transientFailure(state)) {
                         throw refused;
                     }
-                    statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+                    statement.execute(ROLLBACK_MEMBER);
                     deallocate(statement);
                     if (CONFLICTS.contains(state)) {
                         this.conflict = state + ": " + refused.getMessage();
@@ -430,7 +431,7 @@ final class PostgresqlLogApplier implements LogApplier {
          */
         // [impl -> dsn~exclusive-replicable-virtual-schemas~1]
         private Optional<MemberApplied> refused(final Statement statement, final String state) throws SQLException {
-            statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+            statement.execute(ROLLBACK_MEMBER);
             this.stopKind = StopKind.REFUSED;
             this.conflict = state;
             return Optional.empty();
@@ -440,7 +441,7 @@ final class PostgresqlLogApplier implements LogApplier {
         // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]
         private MemberApplied overLimit(final Statement statement, final String bufferedSchema, final Member member,
                 final long changedRows, final long limit) throws SQLException {
-            statement.execute("ROLLBACK TO SAVEPOINT " + MEMBER);
+            statement.execute(ROLLBACK_MEMBER);
             final String message = ErrorMessage.error("E-PG-23")
                     .message("The transaction changed {{rows}} rows, more than the apply's limit of {{limit}}.",
                             changedRows, limit)

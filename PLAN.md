@@ -201,5 +201,9 @@ rows than the apply's limit is a dead letter at apply; a schema whose oldest una
 measured and warned of once; the leader keeps one apply session per database for its term; a write whose deadline
 passes while its batch waits never runs late; each transaction is applied exactly once after a failed commit, a stop,
 or a former leader's apply).
+GH-113 `keep-a-dead-letter-log-of-the-transaction-logs-apply` (every database follows the reference's dead letters,
+also when it is far behind and after a restart; a copy that fails what the reference applied waits and warns instead of
+diverging; an outage or a former leader never makes a dead letter; `RETRY GATEWAY DEAD LETTER` applies a repaired dead
+letter once on every database; dead letters are deleted after their retention and counted before it).
 
 Planned, in order: [`doc/backlog/`](doc/backlog/) `001` to `025` with their dotted issues for OS-1, then `026` to `030`; `031` to `044` later (`018.5`, time-series schemas, is OS-1).
