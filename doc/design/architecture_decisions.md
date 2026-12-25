@@ -2988,6 +2988,18 @@ gateway's `replication` module, on the storage port of ADR-155 (maintainer, 2026
   small data files, expiring snapshots, removing orphan files) keeps the logs small, run by a leader-only job; no
   maintenance of our own. The Iceberg tier comes after OS-1 (`keep-the-transaction-log-in-iceberg-format`) (maintainer, 2026-12-09, option B: "confirm b");
   in OS-1 the proprietary log keeps every batch.
+* **Compaction of an exclusive log, in OS-1** (GH-115, maintainer, 2026-12-25: "confirm all"): the leader rewrites the
+  transactions every database of an exclusive replicable virtual schema applied into per-log objects under
+  `logs/<log-id>/<first-position>`, each transaction with its position, its acceptance time, and a checksum chained to
+  the one before; an object closes at `sgc.gateway.log.compaction.max-object-size` (128 MB) or once its oldest
+  transaction is `sgc.gateway.log.compaction.max-age` (1 h) old. It writes an object with a conditional create, so a
+  second compactor finds the same object, and switches the log's index to it by an entry of the instance group with its
+  term, which a former leader's entry cannot follow. The index keeps one entry per object (first and last position,
+  key, last checksum), and only then is an intake batch released to `sgc.gateway.buffer.retention`; a reader reads the
+  per-log objects first, so a database restored from an old backup replays the log from its restored position. A lost
+  index is rebuilt from the per-log objects up to the last compacted position, which `W-SGC-185` names; a gap or a
+  broken chain refuses the rebuild with `E-SGC-184`, and a dropped declaration's objects carry an `ended` marker, so a
+  rebuild never brings its log back. A buffered schema's write log is not compacted.
 * **PostgreSQL adapters of both formats** read the entries and apply them to a PostgreSQL database, each with its
   processed position in the same transaction (ADR-118) and the checksum verified (ADR-80). They form the module
   `sgc-database-postgresql-transaction-logs`, part of the PostgreSQL provider's distribution and kept as a separate Maven module for now.
