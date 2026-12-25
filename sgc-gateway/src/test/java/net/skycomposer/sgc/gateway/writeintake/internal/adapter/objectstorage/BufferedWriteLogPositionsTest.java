@@ -327,12 +327,13 @@ class BufferedWriteLogPositionsTest {
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
         // the producer sessions of format 7: their count; the acceptance times of format 8: the last, and their count;
         // the ended log identities of format 9: their count; the checksums and halts of format 10: their counts; and
-        // the reference's exclusions of format 11: their count
+        // the reference's exclusions of format 11: their count; the exclusive logs and compacted ranges of format 12:
+        // their counts
         final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
-                current.length - transactions - Long.BYTES - 6 * Integer.BYTES);
+                current.length - transactions - Long.BYTES - 8 * Integer.BYTES);
         formatTwo[3] = 2;
         final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
         restored.restore(formatTwo);

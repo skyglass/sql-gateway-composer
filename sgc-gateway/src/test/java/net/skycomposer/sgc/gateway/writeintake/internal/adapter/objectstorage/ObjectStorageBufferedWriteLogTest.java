@@ -36,7 +36,7 @@ class ObjectStorageBufferedWriteLogTest {
         private final String id;
         private final List<BufferedWriteLogPositions> peers;
         private final AtomicLong index;
-        private final List<String> proposed = new ArrayList<>();
+        final List<String> proposed = new ArrayList<>();
         boolean refusing;
 
         OneProcessGroup(final String id, final List<BufferedWriteLogPositions> peers, final AtomicLong index) {
@@ -71,6 +71,8 @@ class ObjectStorageBufferedWriteLogTest {
                         new BufferedWriteLogHalts(peer).apply(committed, metadata);
                     } else if (BufferedWriteLogPositions.FORGOTTEN_KIND.equals(kind)) {
                         new BufferedWriteForgottenExclusions(peer).apply(committed, metadata);
+                    } else if (BufferedWriteLogPositions.COMPACTED_KIND.equals(kind)) {
+                        TransactionLogCompaction.switchTo(peer, metadata);
                     } else if (BufferedWriteLogPositions.ENDED_KIND.equals(kind)) {
                         new BufferedWriteLogEnds(peer).apply(committed, metadata);
                     } else {

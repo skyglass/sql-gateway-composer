@@ -720,6 +720,19 @@ refused with `E-SGC-125`.
 | `sgc.gateway.authorization.snapshot-min-interval` | `1s` | how often an instance reads a schema's grants at most to decide again a write its snapshot refuses; the bound holds per instance |
 | `sgc.gateway.authorization.snapshot-max-age` | `60s` | how old a grant snapshot may become before an asynchronous write reads the grants from the catalog at once; when the catalog cannot be read, the write is refused with `E-SGC-125` |
 | `sgc.gateway.buffer.cleanup-period` | `1h` | how often the leader removes what the retention allows; `sgc.buffer.retention.removed{kind=applied\|orphan}` counts the removed objects |
+| `sgc.gateway.log.compaction.max-object-size` | `128MB` | how many bytes of transactions one per-log object of an exclusive schema's transaction log holds at most |
+| `sgc.gateway.log.compaction.max-age` | `1h` | how old the oldest applied transaction of an exclusive log may become before the leader writes it into a per-log object below the size |
+| `sgc.gateway.log.compaction.interval` | `1m` | how often the leader compacts the exclusive logs; `sgc.log.compaction.objects` counts the per-log objects it wrote |
+
+The transaction log of an exclusive replicable virtual schema is kept for good: once every database applied a
+transaction, the leader rewrites it into a per-log object under `logs/<log-id>/`, with a checksum chained to the
+transaction before, and only then does `sgc.gateway.buffer.retention` remove the intake batch. So a database restored
+from a backup of any age, older than the retention too, catches up by itself: the gateway reads its applied position
+again within `sgc.gateway.schema-configurations.refresh-interval` and applies every later transaction once, in log
+order. Restore the apply schema's tables with the database, as a backup holds them. If the instance group's state is
+lost, the leader rebuilds each log's index from its per-log objects and names the position it reached with
+`W-SGC-185`; a missing or changed object refuses the rebuild with `E-SGC-184` until it is restored from a backup of
+the object storage.
 
 One instance alone, as in development, needs only a directory for each:
 

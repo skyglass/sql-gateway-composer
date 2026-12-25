@@ -59,7 +59,9 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     static final String REMOVED_KIND = "buffered-write-removed";
     /** The kind of an entry that forgets the exclusions of dead letters deleted after their retention. */
     static final String FORGOTTEN_KIND = "buffered-write-exclusions-forgotten";
-    private static final int SNAPSHOT_FORMAT = 11;
+    /** The kind of an entry that switches a range of an exclusive log to its per-log object under {@code logs/}. */
+    static final String COMPACTED_KIND = "buffered-write-log-compacted";
+    private static final int SNAPSHOT_FORMAT = 12;
     /** How many transactions of a producer session may wait for the apply, unless configured. */
     static final int DEFAULT_PRODUCER_MAX_IN_FLIGHT = 1000;
 
@@ -68,6 +70,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     private final LinkedHashMap<OutcomeId, LogApplier.TransactionOutcome> outcomes = new LinkedHashMap<>();
     /** The SQLSTATE of each transaction a reference kept as a dead letter, by log and position, beyond the outcomes. */
     private final Map<LogId, TreeMap<Long, String>> exclusions = new HashMap<>();
+    /** The logs of exclusive replicable virtual schemas, which are kept in per-log objects instead of removed. */
+    private final Map<LogId, String> exclusiveLogs = new LinkedHashMap<>();
+    /** The compacted ranges of each exclusive log, by their first position. */
+    private final Map<LogId, TreeMap<Long, Compacted>> compacted = new HashMap<>();
     private final LinkedHashMap<String, KnownTransaction> transactions = new LinkedHashMap<>();
     private final Map<String, CompletableFuture<List<BufferAcceptance>>> awaited = new ConcurrentHashMap<>();
     private final Map<LogId, Long> lastPositions = new HashMap<>();
@@ -148,6 +154,18 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      * @param objectKey     the key of its batch's object
      * @param ordinal       its place in the batch, from 0
      */
+    /**
+     * A range of an exclusive log rewritten into one per-log object.
+     *
+     * @param first     its first position
+     * @param last      its last position
+     * @param objectKey the per-log object's key under {@code logs/}
+     * @param checksum  the chained checksum of its last entry
+     * @param term      the leader's term that switched the index to it
+     */
+    record Compacted(long first, long last, String objectKey, String checksum, long term) {
+    }
+
     record Committed(long position, String transactionId, String objectKey, int ordinal, long acceptedAt) {
         Committed(final long position, final String transactionId, final String objectKey, final int ordinal) {
             this(position, transactionId, objectKey, ordinal, 0);
@@ -239,6 +257,7 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.lastAccepted = Math.max(this.lastAccepted, acceptedAt);
         this.logs.computeIfAbsent(log, id -> new TreeMap<>()).put(position,
                 new Committed(position, entry.transactionId(), objectKey, ordinal, acceptedAt));
+        entry.logIdentity().ifPresent(identity -> this.exclusiveLogs.putIfAbsent(log, identity));
         this.unapplied.merge(objectKey, 1, Integer::sum);
         key.ifPresent(id -> remember(id, new RememberedKey(entry.transactionId(), entry.digest())));
         remember(new KnownTransaction(log.reference(), log.schema(), position, entry.transactionId(),
@@ -290,6 +309,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         this.keys.keySet().removeIf(key -> key.log().equals(log));
         this.halts.remove(log);
+        this.exclusiveLogs.remove(log);
+        this.compacted.remove(log);
         this.appliedPositions.merge(log, last, Math::max);
         this.producers.applied(reference, schema, last);
         wake(log);
@@ -392,7 +413,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
 
     /**
      * Records the position up to which the applier committed a schema's log, forgets the applied transactions, and
-     * releases each batch object whose transactions are all applied; an older position changes nothing.
+     * releases each batch object whose transactions are all applied; an older position changes nothing. An exclusive
+     * log keeps its applied transactions until they are compacted.
      *
      * @param reference the schema's reference
      * @param schema    the schema
@@ -427,7 +449,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.producers.applied(reference, schema, position);
         wake(log);
         final NavigableMap<Long, Committed> committed = this.logs.get(log);
-        if (committed == null) {
+        if (committed == null || this.exclusiveLogs.containsKey(log)) {
+            // an exclusive log keeps its applied transactions until they are compacted
             return;
         }
         final NavigableMap<Long, Committed> done = committed.headMap(position, true);
@@ -501,6 +524,100 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
      * @param time epoch milliseconds
      * @return the batch objects whose transactions were all applied at or before the time, oldest first
      */
+    /** @return the log identity of each exclusive replicable virtual schema's log, by its log */
+    synchronized Map<LogId, String> exclusiveLogs() {
+        return Map.copyOf(this.exclusiveLogs);
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return the committed transactions of an exclusive log that every database applied and no per-log object holds
+     *         yet, in log order
+     */
+    // [impl -> dsn~transaction-log-in-object-storage~1]
+    synchronized List<Committed> compactable(final String reference, final String schema) {
+        final LogId log = new LogId(reference, schema);
+        final NavigableMap<Long, Committed> committed = this.logs.get(log);
+        if (committed == null || !this.exclusiveLogs.containsKey(log)) {
+            return List.of();
+        }
+        return List.copyOf(committed.headMap(this.appliedPositions.getOrDefault(log, 0L), true).values());
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @return the last compacted range of the log, if any
+     */
+    synchronized Optional<Compacted> lastCompacted(final String reference, final String schema) {
+        final TreeMap<Long, Compacted> ranges = this.compacted.get(new LogId(reference, schema));
+        return ranges == null || ranges.isEmpty() ? Optional.empty() : Optional.of(ranges.lastEntry().getValue());
+    }
+
+    /**
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param position  the position after which to read
+     * @return the compacted ranges that hold a position after it, in log order
+     */
+    synchronized List<Compacted> compactedAfter(final String reference, final String schema, final long position) {
+        final TreeMap<Long, Compacted> ranges = this.compacted.get(new LogId(reference, schema));
+        return ranges == null ? List.of() : ranges.values().stream().filter(range -> range.last() > position).toList();
+    }
+
+    /**
+     * Switches a range of an exclusive log to its per-log object, as the instance group committed it: its committed
+     * transactions leave the index, and each intake batch is released once none of its transactions is left. A range
+     * that does not follow the last one, or comes from an earlier term than the last switch, changes nothing.
+     *
+     * @param reference the schema's reference
+     * @param schema    the schema
+     * @param range     the compacted range
+     * @return whether the index switched to it
+     */
+    // [impl -> dsn~transaction-log-in-object-storage~1]
+    synchronized boolean compacted(final String reference, final String schema, final Compacted range) {
+        final LogId log = new LogId(reference, schema);
+        final TreeMap<Long, Compacted> ranges = this.compacted.computeIfAbsent(log, key -> new TreeMap<>());
+        final NavigableMap<Long, Committed> committed = this.logs.getOrDefault(log, new TreeMap<>());
+        final boolean follows = ranges.isEmpty() ? committed.headMap(range.first(), false).isEmpty()
+                : ranges.lastEntry().getValue().last() + 1 == range.first()
+                        && ranges.lastEntry().getValue().term() <= range.term();
+        if (!follows || range.last() < range.first()) {
+            return false;
+        }
+        final NavigableMap<Long, Committed> rewritten = committed.subMap(range.first(), true, range.last(), true);
+        for (final Committed transaction : rewritten.values()) {
+            if (this.unapplied.merge(transaction.objectKey(), -1, Integer::sum) <= 0) {
+                this.unapplied.remove(transaction.objectKey());
+                this.released.putIfAbsent(transaction.objectKey(), this.clock);
+            }
+        }
+        rewritten.clear();
+        ranges.put(range.first(), range);
+        identityOf(range.objectKey()).ifPresent(identity -> this.exclusiveLogs.putIfAbsent(log, identity));
+        this.appliedPositions.merge(log, range.last(), Math::max);
+        wake(log);
+        this.lastPositions.merge(log, range.last(), Math::max);
+        return true;
+    }
+
+    /** @return the log identity a per-log object's key names, {@code logs/<log-id>/<first-position>} */
+    static Optional<String> identityOf(final String objectKey) {
+        if (!objectKey.startsWith(TransactionLogObject.PREFIX)) {
+            return Optional.empty();
+        }
+        final int slash = objectKey.indexOf('/', TransactionLogObject.PREFIX.length());
+        return slash < 0 ? Optional.empty()
+                : Optional.of(objectKey.substring(TransactionLogObject.PREFIX.length(), slash));
+    }
+
+    /** @return the log identities of the ended declarations the write log still remembers */
+    synchronized Set<String> endedIdentities() {
+        return Set.copyOf(this.ended);
+    }
+
     synchronized List<String> releasedUpTo(final long time) {
         return this.released.entrySet().stream().filter(entry -> entry.getValue() <= time).map(Map.Entry::getKey)
                 .toList();
@@ -753,6 +870,45 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
                 IntakeBatch.writeText(out, excluded.getValue());
             }
         }
+        writeCompactions(out);
+    }
+
+    /** Writes the exclusive logs and their compacted ranges, which format 12 added. */
+    private void writeCompactions(final DataOutputStream out) throws IOException {
+        out.writeInt(this.exclusiveLogs.size());
+        for (final Map.Entry<LogId, String> log : this.exclusiveLogs.entrySet()) {
+            IntakeBatch.writeText(out, log.getKey().reference());
+            IntakeBatch.writeText(out, log.getKey().schema());
+            IntakeBatch.writeText(out, log.getValue());
+        }
+        out.writeInt(this.compacted.values().stream().mapToInt(Map::size).sum());
+        for (final Map.Entry<LogId, TreeMap<Long, Compacted>> log : this.compacted.entrySet()) {
+            for (final Compacted range : log.getValue().values()) {
+                IntakeBatch.writeText(out, log.getKey().reference());
+                IntakeBatch.writeText(out, log.getKey().schema());
+                out.writeLong(range.first());
+                out.writeLong(range.last());
+                IntakeBatch.writeText(out, range.objectKey());
+                IntakeBatch.writeText(out, range.checksum());
+                out.writeLong(range.term());
+            }
+        }
+    }
+
+    /** Reads the exclusive logs and their compacted ranges, which format 12 added. */
+    private void readCompactions(final DataInputStream in) throws IOException {
+        final int exclusive = in.readInt();
+        for (int number = 0; number < exclusive; ++number) {
+            this.exclusiveLogs.put(new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in)),
+                    IntakeBatch.readText(in));
+        }
+        final int ranges = in.readInt();
+        for (int number = 0; number < ranges; ++number) {
+            final LogId log = new LogId(IntakeBatch.readText(in), IntakeBatch.readText(in));
+            final Compacted range = new Compacted(in.readLong(), in.readLong(), IntakeBatch.readText(in),
+                    IntakeBatch.readText(in), in.readLong());
+            this.compacted.computeIfAbsent(log, key -> new TreeMap<>()).put(range.first(), range);
+        }
     }
 
     private void writeAcceptanceTimes(final DataOutputStream out) throws IOException {
@@ -816,6 +972,8 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         this.digests.clear();
         this.halts.clear();
         this.exclusions.clear();
+        this.exclusiveLogs.clear();
+        this.compacted.clear();
         this.producers.clear();
         this.clock = 0;
         this.lastAccepted = 0;
@@ -872,6 +1030,9 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         if (format >= 11) {
             readExclusions(in);
+        }
+        if (format >= 12) {
+            readCompactions(in);
         }
     }
 
