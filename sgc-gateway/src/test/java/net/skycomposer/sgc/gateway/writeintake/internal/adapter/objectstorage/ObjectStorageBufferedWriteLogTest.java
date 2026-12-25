@@ -71,6 +71,8 @@ class ObjectStorageBufferedWriteLogTest {
                         new BufferedWriteLogHalts(peer).apply(committed, metadata);
                     } else if (BufferedWriteLogPositions.FORGOTTEN_KIND.equals(kind)) {
                         new BufferedWriteForgottenExclusions(peer).apply(committed, metadata);
+                    } else if (BufferedWriteLogPositions.COMPACTED_KIND.equals(kind)) {
+                        TransactionLogCompaction.switchTo(peer, metadata);
                     } else if (BufferedWriteLogPositions.ENDED_KIND.equals(kind)) {
                         new BufferedWriteLogEnds(peer).apply(committed, metadata);
                     } else {

@@ -2391,6 +2391,10 @@ one instance appended about 440,000 events a second with 4 batches in flight, a 
 batch; PostgreSQL committed about 36,500 single-row saves a second with 64 connections, at 1.2 ms each. The price is
 the answer time of a save; the gain is that PostgreSQL carries no append at all, and the log grows with the instances.
 
+Open point (maintainer's decision, cross-project handoff, 2026-12-25): this decision is written for the composer's
+aggregates, the application's and the gateway's own; whether it also holds for an application's own schema whose client
+library writes its event rows in the save's transaction is not decided yet.
+
 Considered alternatives:
 
 1. A hot tail in PostgreSQL (ADR-179 from 2026-12-09 to 2026-12-13): a commit per save, and the events' WAL, indexes,
@@ -3006,7 +3010,7 @@ Covers:
 - `constr~horizontal-scalability~1`
 - `constr~database-neutral-core~1`
 
-Needs: itest
+Needs: impl, utest, itest
 
 ## Replication
 

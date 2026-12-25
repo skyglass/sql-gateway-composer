@@ -44,6 +44,7 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     /** The transfer the DBA inserted into the copy by hand, which the scenario's end removes again; 0 for none. */
     private int handMade;
     private boolean refusedDuplicate;
+    private String backedUp;
 
     SubscriberApplierUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
             final ExclusiveWriteSubmitterUseCaseAcceptanceTest submitter,
@@ -341,6 +342,67 @@ public class SubscriberApplierUseCaseAcceptanceTest {
                         && message.contains("position " + position) && message.contains(sqlState)
                         && message.contains("removing a row written there by hand"))
                 .count();
+    }
+
+    @Given("the DBA backed up {string}, and teller then wrote three transfers through the gateway")
+    public void theDbaBackedUpAndTellerWroteThree(final String database) throws SQLException {
+        assertThat(database).isEqualTo(SUBSCRIBER);
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.awaitBothApplied();
+        this.backedUp = ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER,
+                "SELECT count(*) FROM bank.transfers");
+        for (final int number : List.of(51, 52, 53)) {
+            final ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written = this.pinner.run(TELLER,
+                    "INSERT INTO bank.transfers (id, amount, booked_at) VALUES ('" + transfer(number) + "', "
+                            + number + ", now())");
+            assertThat((Throwable) written.error()).isNull();
+        }
+    }
+
+    @Given("every database applied them, and the write log's retention passed")
+    public void everyDatabaseAppliedThemAndTheRetentionPassed() throws Exception {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE))
+                        .isEqualTo(this.before + 3));
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.awaitBothApplied()).isEqualTo(this.before + 3);
+        Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
+                assertThat(this.application.getBean(net.skycomposer.sgc.gateway.LoggedAsynchronousWrites.class)
+                        .appliedPosition(REFERENCE, "bank")).isEqualTo(this.before + 3));
+        net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.WriteLogRetentionProbe
+                .passTheRetention(this.application);
+    }
+
+    // [at -> scn~replication.subscriber-applier-catches-up-a-database-restored-from-an-old-backup~1]
+    @When("the DBA restores {string} from its backup")
+    public void theDbaRestoresItFromItsBackup(final String database) throws SQLException {
+        assertThat(database).isEqualTo(SUBSCRIBER);
+        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE",
+                "DELETE FROM bank.transfers WHERE id IN ('" + transfer(51) + "', '" + transfer(52) + "', '"
+                        + transfer(53) + "')");
+        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE", "UPDATE "
+                + TestProtocolConnector.APPLY_USER + ".apply_position SET position = " + this.before
+                + " WHERE schema_name = 'bank'", "DELETE FROM " + TestProtocolConnector.APPLY_USER
+                + ".apply_batch WHERE schema_name = 'bank' AND to_position > " + this.before, "DELETE FROM "
+                + TestProtocolConnector.APPLY_USER + ".dead_letter WHERE schema_name = 'bank' AND position > "
+                + this.before);
+        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE",
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = '"
+                        + TestProtocolConnector.APPLY_USER + "' AND datname = current_database() AND pid <> "
+                        + "pg_backend_pid()");
+        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER,
+                "SELECT count(*) FROM bank.transfers")).isEqualTo(this.backedUp);
+    }
+
+    @Then("{string} applies the three transfers again once, in log order, and holds the same rows as {string}")
+    public void itAppliesTheThreeAgain(final String database, final String reference) {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database))
+                    .isEqualTo(this.before + 3);
+            assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                    "SELECT string_agg(amount::text, ',' ORDER BY xmin::text::bigint, amount) FROM bank.transfers"
+                            + " WHERE amount IN (51, 52, 53)")).isEqualTo("51,52,53");
+        });
+        ExclusiveWriteSubmitterUseCaseAcceptanceTest.sameRows(reference, database,
+                Integer.parseInt(this.backedUp) + 3);
     }
 
     @Given("teller wrote five transfers through the gateway, and {string} refused the second as a dead letter")

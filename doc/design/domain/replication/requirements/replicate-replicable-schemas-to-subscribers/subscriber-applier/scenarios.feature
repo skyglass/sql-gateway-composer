@@ -29,6 +29,17 @@ Feature: subscriber-applier
     When teller writes two transfers through the gateway, and "rewind-bank-copy" answers again
     Then "rewind-bank-copy" applies both transfers once, in log order, and holds the same rows as "rewind-bank"
 
+  @id:scn~replication.subscriber-applier-catches-up-a-database-restored-from-an-old-backup~1
+  # Covers: req~replicate-replicable-schemas-to-subscribers~1
+  # Covers: uc~replication.subscriber-applier~1
+  # Needs: at
+  Scenario: Catch up a database restored from a backup older than the write log's retention
+    Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
+    And the DBA backed up "rewind-bank-copy", and teller then wrote three transfers through the gateway
+    And every database applied them, and the write log's retention passed
+    When the DBA restores "rewind-bank-copy" from its backup
+    Then "rewind-bank-copy" applies the three transfers again once, in log order, and holds the same rows as "rewind-bank"
+
   @id:scn~replication.subscriber-applier-fences-a-former-leaders-apply~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1

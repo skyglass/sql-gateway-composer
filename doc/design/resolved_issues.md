@@ -604,3 +604,18 @@ The maintainer confirmed every finding ("confirm all"):
 * **Several instances:** leader-only, conditional create, a same-content check of a second compactor, and a term-fenced
   switch; readers before the switch keep the intake objects until the existing retention.
 * **Scope:** only exclusive logs in OS-1; buffered write logs keep their removal after apply.
+
+## Decided: the design handoff on event handlers of the client library (2026-12-25)
+
+Maintainer, 2026-12-25: "confirm all, 060 in OS-1".
+
+* A client reads a replicable schema's transaction log from a position, authorized by the database's grants:
+  `read-a-replicable-schemas-transaction-log-from-a-position` (OS-1).
+* The processed mark deduplicates a handler's effects; idempotency keys cover only a resend in flight:
+  `apply-every-event-once-per-handler`.
+* The segment claims and the group bookkeeping belong to the client library once `sgc-client` retires:
+  `group-event-handlers-into-consumer-groups`.
+* Whether ADR-204 holds for an application's own schema with event rows written in the save's transaction is an open
+  point of ADR-204, for the maintainer to decide.
+* A configurable idempotency retention, by time with a count cap, kept in the configuration tables:
+  `keep-idempotency-keys-for-a-configured-time` (after OS-1, maintainer, 2026-12-25: "confirm all").
