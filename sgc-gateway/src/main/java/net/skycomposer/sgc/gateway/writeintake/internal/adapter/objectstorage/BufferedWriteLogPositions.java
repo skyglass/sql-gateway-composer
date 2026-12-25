@@ -596,8 +596,26 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         }
         rewritten.clear();
         ranges.put(range.first(), range);
+        identityOf(range.objectKey()).ifPresent(identity -> this.exclusiveLogs.putIfAbsent(log, identity));
+        this.appliedPositions.merge(log, range.last(), Math::max);
+        wake(log);
         this.lastPositions.merge(log, range.last(), Math::max);
         return true;
+    }
+
+    /** @return the log identity a per-log object's key names, {@code logs/<log-id>/<first-position>} */
+    static Optional<String> identityOf(final String objectKey) {
+        if (!objectKey.startsWith(TransactionLogObject.PREFIX)) {
+            return Optional.empty();
+        }
+        final int slash = objectKey.indexOf('/', TransactionLogObject.PREFIX.length());
+        return slash < 0 ? Optional.empty()
+                : Optional.of(objectKey.substring(TransactionLogObject.PREFIX.length(), slash));
+    }
+
+    /** @return the log identities of the ended declarations the write log still remembers */
+    synchronized Set<String> endedIdentities() {
+        return Set.copyOf(this.ended);
     }
 
     synchronized List<String> releasedUpTo(final long time) {

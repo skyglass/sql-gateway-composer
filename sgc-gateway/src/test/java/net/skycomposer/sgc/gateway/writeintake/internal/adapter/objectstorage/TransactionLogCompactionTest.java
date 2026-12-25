@@ -124,6 +124,95 @@ class TransactionLogCompactionTest {
         assertThat(Files.exists(bucket)).isTrue();
     }
 
+    // [utest -> dsn~transaction-log-in-object-storage~1]
+    @Test
+    void rebuildsALostIndexFromThePerLogObjectsUpToTheLastCompactedPosition(@TempDir final Path bucket)
+            throws LeaderJobFailure {
+        final FileSystemObjectStorage storage = compactedTwice(bucket);
+        final BufferedWriteLogPositions lost = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(lost), new AtomicLong());
+
+        compaction(storage, group, lost).run();
+
+        assertThat(lost.lastCompacted("rewind-bank", "bank")).hasValueSatisfying(range -> assertThat(range.last())
+                .isEqualTo(3));
+        assertThat(lost.lastPosition("rewind-bank", "bank")).isEqualTo(3);
+        assertThat(lost.appliedPosition("rewind-bank", "bank")).isEqualTo(3);
+        assertThat(lost.exclusiveLogs()).containsValue(IDENTITY);
+        assertThat(new ObjectStorageLoggedAsynchronousWrites(storage, lost, group, Clock.systemUTC())
+                .after("rewind-bank", "bank", 0, 10)).extracting(LoggedAsynchronousWrites.Logged::position)
+                .containsExactly(1L, 2L, 3L);
+        final int switched = group.proposed.size();
+        compaction(storage, group, lost).run();
+        assertThat(group.proposed).hasSize(switched);
+    }
+
+    // [utest -> dsn~transaction-log-in-object-storage~1]
+    @Test
+    void refusesTheRebuildOfALogWithAGapAChangedObjectOrNewTransactionsFirst(@TempDir final Path bucket)
+            throws Exception {
+        final FileSystemObjectStorage storage = compactedTwice(bucket);
+        final String first = TransactionLogObject.key(IDENTITY, 1);
+        final byte[] kept = storage.read(first).orElseThrow();
+        storage.delete(first);
+        assertThat(rebuilt(storage, false)).isEmpty();
+
+        final byte[] changed = kept.clone();
+        changed[changed.length - 3] ^= 1;
+        storage.create(first, changed);
+        assertThat(rebuilt(storage, false)).isEmpty();
+
+        storage.delete(first);
+        storage.create(first, kept);
+        assertThat(rebuilt(storage, true)).isEmpty();
+        assertThat(rebuilt(storage, false)).isPresent();
+    }
+
+    // [utest -> dsn~transaction-log-in-object-storage~1]
+    @Test
+    void neverRebuildsTheLogOfADroppedSchema(@TempDir final Path bucket) throws LeaderJobFailure {
+        final FileSystemObjectStorage storage = compactedTwice(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(positions),
+                new AtomicLong());
+        positions.ended("rewind-bank", "bank", IDENTITY, 1);
+        compaction(storage, group, positions).run();
+        assertThat(storage.list("logs/")).contains("logs/" + IDENTITY + "/ended");
+
+        final BufferedWriteLogPositions lost = new BufferedWriteLogPositions();
+        compaction(storage, new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(lost),
+                new AtomicLong()), lost).run();
+        assertThat(lost.lastCompacted("rewind-bank", "bank")).isEmpty();
+    }
+
+    /** @return a bucket whose log of three transactions is in two per-log objects, and none of its batches */
+    private static FileSystemObjectStorage compactedTwice(final Path bucket) throws LeaderJobFailure {
+        final FileSystemObjectStorage storage = new FileSystemObjectStorage(bucket);
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(positions),
+                new AtomicLong());
+        append(storage, group, positions, "1", "2");
+        positions.applied("rewind-bank", "bank", 2, 1);
+        compaction(storage, group, positions).run();
+        append(storage, group, positions, "3");
+        positions.applied("rewind-bank", "bank", 3, 1);
+        compaction(storage, group, positions).run();
+        assertThat(storage.list("logs/")).hasSize(2);
+        return storage;
+    }
+
+    /** @return the last compacted range a lost index got from the rebuild, after one new transaction when asked */
+    private static Optional<BufferedWriteLogPositions.Compacted> rebuilt(final FileSystemObjectStorage storage,
+            final boolean writtenFirst) throws LeaderJobFailure {
+        final BufferedWriteLogPositions lost = new BufferedWriteLogPositions();
+        final var group = new ObjectStorageBufferedWriteLogTest.OneProcessGroup("one", List.of(lost), new AtomicLong());
+        if (writtenFirst) {
+            append(storage, group, lost, "9");
+        }
+        compaction(storage, group, lost).run();
+        return lost.lastCompacted("rewind-bank", "bank");
+    }
+
     private static TransactionLogCompaction compaction(final FileSystemObjectStorage storage,
             final ObjectStorageBufferedWriteLogTest.OneProcessGroup group,
             final BufferedWriteLogPositions positions) {

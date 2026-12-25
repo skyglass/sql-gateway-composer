@@ -620,3 +620,14 @@ Maintainer, 2026-12-25: "confirm all, 060 in OS-1".
 * Considered and not pursued: a configurable idempotency retention, by time with a count cap, kept in the
   configuration tables (maintainer, 2026-12-25: "no"); the gateway keeps the last 100 000 keys, and a handler's
   processed mark deduplicates for good. Backlog number 061 stays unused.
+
+## Decided: the second design handoff on event handlers of the client library (2026-12-25)
+
+Maintainer, 2026-12-25: "confirm all".
+
+* The log reader is the gateway command `READ GATEWAY LOG` on PostgreSQL's protocol, with a wait for the next entry,
+  only decided entries with their outcome and `retried_as`, the log's identity and earliest position, and a log line
+  per read: `read-a-replicable-schemas-transaction-log-from-a-position`.
+* The rows each applied statement changed are recorded for readers: `record-the-rows-each-applied-statement-changed`
+  (after OS-1).
+
