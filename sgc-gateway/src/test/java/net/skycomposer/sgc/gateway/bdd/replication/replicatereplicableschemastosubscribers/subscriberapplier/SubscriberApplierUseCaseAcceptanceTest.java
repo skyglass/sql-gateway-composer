@@ -375,21 +375,17 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     @When("the DBA restores {string} from its backup")
     public void theDbaRestoresItFromItsBackup(final String database) throws SQLException {
         assertThat(database).isEqualTo(SUBSCRIBER);
-        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE",
+        final String apply = TestProtocolConnector.APPLY_USER;
+        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE", "BEGIN",
                 "DELETE FROM bank.transfers WHERE id IN ('" + transfer(51) + "', '" + transfer(52) + "', '"
-                        + transfer(53) + "')");
-        ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE", "UPDATE "
-                + TestProtocolConnector.APPLY_USER + ".apply_position SET position = " + this.before
-                + " WHERE schema_name = 'bank'", "DELETE FROM " + TestProtocolConnector.APPLY_USER
-                + ".apply_batch WHERE schema_name = 'bank' AND to_position > " + this.before, "DELETE FROM "
-                + TestProtocolConnector.APPLY_USER + ".dead_letter WHERE schema_name = 'bank' AND position > "
-                + this.before);
+                        + transfer(53) + "')",
+                "UPDATE " + apply + ".apply_position SET position = " + this.before + " WHERE schema_name = 'bank'",
+                "DELETE FROM " + apply + ".apply_batch WHERE schema_name = 'bank' AND to_position > " + this.before,
+                "DELETE FROM " + apply + ".dead_letter WHERE schema_name = 'bank' AND position > " + this.before,
+                "SELECT count(*) FROM bank.transfers", "COMMIT")).as("the rows of the backup").isEqualTo(this.backedUp);
         ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER, "RESET ROLE",
-                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = '"
-                        + TestProtocolConnector.APPLY_USER + "' AND datname = current_database() AND pid <> "
-                        + "pg_backend_pid()");
-        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(SUBSCRIBER,
-                "SELECT count(*) FROM bank.transfers")).isEqualTo(this.backedUp);
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = '" + apply
+                        + "' AND datname = current_database() AND pid <> pg_backend_pid()");
     }
 
     @Then("{string} applies the three transfers again once, in log order, and holds the same rows as {string}")
