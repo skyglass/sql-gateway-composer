@@ -617,5 +617,6 @@ Maintainer, 2026-12-25: "confirm all, 060 in OS-1".
   `group-event-handlers-into-consumer-groups`.
 * Whether ADR-204 holds for an application's own schema with event rows written in the save's transaction is an open
   point of ADR-204, for the maintainer to decide.
-* A configurable idempotency retention, by time with a count cap, kept in the configuration tables:
-  `keep-idempotency-keys-for-a-configured-time` (after OS-1, maintainer, 2026-12-25: "confirm all").
+* Considered and not pursued: a configurable idempotency retention, by time with a count cap, kept in the
+  configuration tables (maintainer, 2026-12-25: "no"); the gateway keeps the last 100 000 keys, and a handler's
+  processed mark deduplicates for good. Backlog number 061 stays unused.
