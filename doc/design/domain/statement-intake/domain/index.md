@@ -15,3 +15,4 @@ rule (ADR-41), run by `DomainClassCucumberTest`.
 | [Own Asynchronous Writes](own_asynchronous_writes.md) | `dom~own-asynchronous-writes~1` | [own_asynchronous_writes.feature](own_asynchronous_writes.feature) |
 | [Long Read](long_read.md) | `dom~long-read~1` | [long_read.feature](long_read.feature) |
 | [Replicated Write Pinner Domain Service](replicated_write_pinner_domain_service.md) | `dom~replicated-write-pinner-domain-service~1` | [replicated_write_pinner_domain_service.feature](replicated_write_pinner_domain_service.feature) |
+| [Read Floor](read_floor.md) | `dom~read-floor~1` | [read_floor.feature](read_floor.feature) |

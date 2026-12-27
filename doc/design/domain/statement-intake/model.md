@@ -15,6 +15,12 @@ the instance group carries to every instance reaches it, and after `sgc.gateway.
 runs with `W-SGC-120` and any other statement is refused with `E-SGC-121` (ADR-180,
 `read-your-asynchronous-writes-in-the-same-session`).
 
+**Read floor** (value object, `dom~read-floor~1`): the lowest position a session's next read of an exclusive
+replicable virtual schema may come from, raised by its writes and its read boundaries and never lowered; a database
+admits a read at or past it and within the session's accepted lag. The statement router tries the subscribers first for
+a session of the gateway's protocol whose login it can open again, and the reference for any other
+(`route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`).
+
 **Write mode marker** (value object, `dom~write-mode-marker~1`): the leading `sgc:` comment of a statement that
 chooses its transaction's write mode, `SYNCHRONOUS` or `ASYNCHRONOUS`, and may carry its idempotency key; the router
 takes the write mode with the schemas' configurations (maintainer, 2026-12-14: the marker lives with the router, and
@@ -73,6 +79,7 @@ cancels it; the rules live in the entity (ADR-19).
 | ConnectionPool | `net.skycomposer.sgc.gateway.intake.domain.ConnectionPool` | PLANNED | login identity, bound, idle connections |
 | StatementRoute | `net.skycomposer.sgc.gateway.intake.domain.StatementRoute` | PLANNED | statement class, session's last write position, target database |
 | PublishedDomainSchema | `net.skycomposer.sgc.gateway.intake.domain.PublishedDomainSchema` | PLANNED | schema, version (an event-sourced aggregate) |
+| ReadFloor | `net.skycomposer.sgc.gateway.intake.domain.ReadFloor` | PLANNED | per session of the gateway's protocol |
 | StatementRouterDomainService | `net.skycomposer.sgc.gateway.intake.domain.StatementRouterDomainService` | IMPLEMENTED | route |
 | SchemaConfiguration | `net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration` | IMPLEMENTED | schema, mode, reference |
 | SchemaDeclaration | `net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration` | IMPLEMENTED | configuration, declared by, declared at, database states |
