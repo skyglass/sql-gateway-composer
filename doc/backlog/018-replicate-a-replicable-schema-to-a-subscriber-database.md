@@ -25,6 +25,15 @@ Journal every committed transaction of a captured replicable schema on the refer
   structure with the log's, and a deviation turns that schema's readiness down. A failure of one schema stops only that
   schema; every other schema goes on.
 * **Phase 2 of the build order** (maintainer, 2026-12-09): no dependency on `deliver-events-to-their-channels`, which come with event sourcing in phase 3; the subscriber applies the transaction log directly, without channels; its declaration and applied position live in plain SQL tables until phase 3.
+* **To research (maintainer, 2026-12-27):**
+  * **Schema changes:** logical decoding (`pgoutput`) carries no DDL, so a schema change on the reference reaches no
+    subscriber through the slot. Find how the capture learns of it: an event trigger on `ddl_command_end` that writes
+    the statement into a table of the publication, a comparison of the reference's structure before each transaction,
+    or DDL only through the gateway; and what happens to rows decoded with the old structure.
+  * **WAL held by the slot:** while the capture or a subscriber is down, the replication slot holds the reference's WAL
+    on the primary until its disk fills. Find the limit (`max_slot_wal_keep_size`), the alarm before it (the slot's
+    `wal_status` and retained bytes in `pg_replication_slots`), and what the gateway does once PostgreSQL invalidates
+    the slot: mark the log's break and copy the schema again.
 * **Property tests of the apply state machine:** random sequences of entries, drops, redeliveries, restarts, and
   foreign or out-of-order positions leave every subscriber at a position the log has, with the reference's rows.
 

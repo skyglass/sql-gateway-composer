@@ -632,4 +632,6 @@ Maintainer, 2026-12-25: "confirm all".
   (after OS-1).
 * An intermittent `E-SGC-122` refusal of a write right after its grant, seen under load in GH-115's acceptance runs:
   `decide-a-write-right-after-its-grant-from-the-new-grant` (OS-1, maintainer, 2026-12-25: "confirm all").
+* What logical decoding leaves out, schema changes and the WAL a replication slot holds, is researched by
+  `replicate-a-replicable-schema-to-a-subscriber-database` (maintainer, 2026-12-27).
 
