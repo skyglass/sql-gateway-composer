@@ -79,7 +79,7 @@ cancels it; the rules live in the entity (ADR-19).
 | ConnectionPool | `net.skycomposer.sgc.gateway.intake.domain.ConnectionPool` | PLANNED | login identity, bound, idle connections |
 | StatementRoute | `net.skycomposer.sgc.gateway.intake.domain.StatementRoute` | PLANNED | statement class, session's last write position, target database |
 | PublishedDomainSchema | `net.skycomposer.sgc.gateway.intake.domain.PublishedDomainSchema` | PLANNED | schema, version (an event-sourced aggregate) |
-| ReadFloor | `net.skycomposer.sgc.gateway.intake.domain.ReadFloor` | PLANNED | per session of the gateway's protocol |
+| ReadFloor | `net.skycomposer.sgc.gateway.intake.domain.ReadFloor` | IMPLEMENTED | per session of the gateway's protocol |
 | StatementRouterDomainService | `net.skycomposer.sgc.gateway.intake.domain.StatementRouterDomainService` | IMPLEMENTED | route |
 | SchemaConfiguration | `net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration` | IMPLEMENTED | schema, mode, reference |
 | SchemaDeclaration | `net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration` | IMPLEMENTED | configuration, declared by, declared at, database states |

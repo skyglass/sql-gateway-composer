@@ -137,15 +137,17 @@ Feature: Statement Router Domain Service
       | a               | DDL   | it takes the route "REPLICATE" to reference "bank"                                                                              |
       | a               | READ  | it passes through to reference "bank"                                                                                           |
 
-  @pending @id:scn~domain-statement-router-domain-service_reads-a-repeatable-login-from-the-subscribers-first~1
+  @id:scn~domain-statement-router-domain-service_reads-a-repeatable-login-from-the-subscribers-first~1
   # Covers: dom~statement-router-domain-service~1
+  # Needs: at
   Scenario: A Read of a Repeatable Login Tries the Subscribers First, Then the Reference
     Given schema "bank" is exclusive replicable on reference "bank-ref" with subscribers "copy-1" and "copy-2"
     When a read of "bank.transfers" comes from a session of the gateway's protocol whose login can be opened again
     Then it tries "copy-1", "copy-2", and then "bank-ref"
 
-  @pending @id:scn~domain-statement-router-domain-service_reads-any-other-login-from-the-reference~1
+  @id:scn~domain-statement-router-domain-service_reads-any-other-login-from-the-reference~1
   # Covers: dom~statement-router-domain-service~1
+  # Needs: at
   Scenario: A Read of Any Other Session Goes to the Reference
     Given schema "bank" is exclusive replicable on reference "bank-ref" with subscribers "copy-1" and "copy-2"
     When a read of "bank.transfers" comes from a session whose login cannot be opened again, or from PostgreSQL's own driver

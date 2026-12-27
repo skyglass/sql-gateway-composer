@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -26,6 +27,8 @@ public class StatementRouterDomainServiceDomainAcceptanceTest {
     private final Map<String, SchemaConfiguration> configurations = new HashMap<>();
     private String defaultReference = "";
     private RouteDecision decision;
+    private final Map<String, List<String>> databases = new HashMap<>();
+    private List<String> tried;
 
     @Given("schema {string} is {word} on reference {string}")
     public void schemaIsConfigured(final String schema, final String mode, final String reference) {
@@ -35,6 +38,35 @@ public class StatementRouterDomainServiceDomainAcceptanceTest {
     @Given("schema {string} is exclusive replicable on reference {string}")
     public void schemaIsExclusiveReplicable(final String schema, final String reference) {
         this.configurations.put(schema, new SchemaConfiguration(schema, SchemaMode.EXCLUSIVE_REPLICABLE, reference));
+    }
+
+    @Given("schema {string} is exclusive replicable on reference {string} with subscribers {string} and {string}")
+    public void schemaIsExclusiveWithSubscribers(final String schema, final String reference, final String first,
+            final String second) {
+        schemaIsExclusiveReplicable(schema, reference);
+        this.databases.put(schema, List.of(reference, first, second));
+    }
+
+    // [at -> scn~domain-statement-router-domain-service_reads-a-repeatable-login-from-the-subscribers-first~1]
+    @When("a read of {string} comes from a session of the gateway's protocol whose login can be opened again")
+    public void aReadOfARepeatableLogin(final String table) {
+        this.tried = StatementRouterDomainService.readOrder(this.databases.get(table.split("\\.")[0]), true);
+    }
+
+    // [at -> scn~domain-statement-router-domain-service_reads-any-other-login-from-the-reference~1]
+    @When("a read of {string} comes from a session whose login cannot be opened again, or from PostgreSQL's own driver")
+    public void aReadOfAnyOtherLogin(final String table) {
+        this.tried = StatementRouterDomainService.readOrder(this.databases.get(table.split("\\.")[0]), false);
+    }
+
+    @Then("it tries {string}, {string}, and then {string}")
+    public void itTriesInOrder(final String first, final String second, final String third) {
+        assertThat(this.tried).containsExactly(first, second, third);
+    }
+
+    @Then("it tries only {string}")
+    public void itTriesOnly(final String reference) {
+        assertThat(this.tried).containsExactly(reference);
     }
 
     @Given("the default reference is {string}")
