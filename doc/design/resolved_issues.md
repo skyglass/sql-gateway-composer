@@ -652,4 +652,7 @@ Maintainer, 2026-12-25: "confirm all".
   a deployed model runs on Rewind Bank alone in OS-1; secret rotation, bound tokens, the administrator roles, token
   logins of the gateway's own users, the operator web UI, time-series schemas, and long-running operations move to
   OS-2 as hardening beyond the prototype. The OS-1 orientation scenario no longer waits for partitions.
+* The gateway turns any relational database into a distributed database without a message broker: it builds what
+  makes a database distributed and leaves single-node work to the database (ADR-216's open point, AGENTS.md), and the
+  log is proven under faults (`prove-the-log-under-faults`, OS-1) (maintainer, 2026-12-27: "confirm").
 

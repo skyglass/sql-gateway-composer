@@ -3282,14 +3282,16 @@ database's WAL; reconciling a restored database with the log, which needs a rule
 `replay-the-transaction-log-onto-a-new-database` proves the exclusive side by rebuilding a database from position 1,
 and `replicate-a-replicable-schema-to-a-subscriber-database` the captured side.
 
-Open point (maintainer, 2026-12-27: "confirm"): for an exclusive replicable virtual schema the gateway does what a
-database's core does: a commit log, an agreed order across instances, compaction and recovery of the log, checkpoints
-of applied work, a prediction of authorization, and dead letters of acknowledged writes. So every gap review asks of a
-new feature for exclusive schemas (routing reads, sharding, Iceberg, and the like) whether it reimplements something
-the database already provides, and prefers the database's own mechanism where one exists. The home-made log needs
-evidence beyond example tests: property tests of the apply, and a fault-injection test of a crash between the log, the
-apply, and the applied position. Backup, restore, and upgrade cover the instance group with its object storage and
-the databases together.
+Open point (maintainer, 2026-12-27: "confirm"): the gateway turns a database into a distributed database, so it
+builds what makes a database distributed and leaves to the database what it does on one node. The gateway owns the
+ordered, durable log in object storage, its partitions and their order, the replication to every database with its
+applied positions, idempotent producers, exactly-once apply and dead letters, retention, compaction, replay, reads as
+of any time, and consumers that read from a position. The database keeps query execution, indexes, constraints, its
+own authorization (ADR-215), transactions within one database, and the storage of the current state. Every gap review
+asks of a new feature which side it belongs to, and a feature that would rebuild a single-node concern in the gateway
+is refused or redesigned. The log needs evidence beyond example tests: property tests of the apply, and fault
+injection (`prove-the-log-under-faults`). Backup, restore, and upgrade cover the instance group with its object
+storage and the databases together.
 
 Status: proposed
 
