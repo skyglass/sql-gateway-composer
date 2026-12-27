@@ -3262,6 +3262,31 @@ Covers:
 - `dsn~grant-snapshot-as-events~1`
 - `constr~gateway-acts-for-no-one~1`
 
+#### ADR-216: Each kind of replicable schema has one source of truth
+`dsn~one-source-of-truth-per-replicable-schema~1`
+
+A schema whose database and gateway log both claim to be the record has to reconcile them whenever one goes back, as
+a database restored from an old backup does. So each kind of replicable schema has exactly one record, and everything
+else is derived from it (maintainer, 2026-12-27: "confirm"):
+
+| | Captured replicable schema | Exclusive replicable virtual schema |
+|---|---|---|
+| The one record | the database | the gateway's transaction log |
+| The database's tables, event tables included | the record itself | a view derived from the log, holding its applied position in the same transaction as its rows |
+| The gateway's log | derived wholly from the database's WAL by logical decoding, keyed by its WAL position; asynchronous writes are only buffered and released once committed, and no buffered statement becomes a log entry | the record, kept in its per-log objects for the life of the schema |
+| A database restored from a backup | a new history, which the log records as a break; the log never pushes its later entries back | a view that went back, which replays from its stored position; nothing is reconciled |
+
+Considered and rejected: a gateway log of its own for a captured schema, which would be a second record beside the
+database's WAL; reconciling a restored database with the log, which needs a rule for which of two records wins.
+
+`replay-the-transaction-log-onto-a-new-database` proves the exclusive side by rebuilding a database from position 1,
+and `replicate-a-replicable-schema-to-a-subscriber-database` the captured side.
+
+Status: proposed
+
+Covers:
+- `constr~event-sourcing-integrity~1`
+
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`
 

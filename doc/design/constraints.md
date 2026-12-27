@@ -96,7 +96,7 @@ Needs: dsn
 ### Event-Sourcing Integrity
 `constr~event-sourcing-integrity~1`
 
-Events are the only source of truth: the event log is append-only and immutable; the state is applied from the events exactly once, with the log position it reached, and can always be rebuilt by replaying them, now or as of any past time.
+Events are the only source of truth: the event log is append-only and immutable; the state is applied from the events exactly once, with the log position it reached, and can always be rebuilt by replaying them, now or as of any past time. Each schema has one record of its events: for a captured replicable schema, the event table in its database, which the gateway's log copies from the database's WAL; for an exclusive replicable virtual schema, the gateway's transaction log, of which the event table in each database is a derived view (ADR-216).
 
 Rationale:
 

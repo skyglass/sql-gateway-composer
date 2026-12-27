@@ -36,7 +36,10 @@ databases, and it composes event-sourced persistence on any relational database 
   (`adopt-semantic-graph-composer-in-the-demos-and-retire-sgc-composer`, ADR-72).
 * **Strict event sourcing.** Every save is one SQL transaction. Its events are appended to an append-only, time-series
   event table, the only source of truth. The state is derived from the events, and every state can be rebuilt by
-  replaying them, now or as of any time (`constr~event-sourcing-integrity~1`).
+  replaying them, now or as of any time (`constr~event-sourcing-integrity~1`). Each schema has one record of its
+  events: for a captured replicable schema the database's event table, which the gateway's log copies from the WAL;
+  for an exclusive replicable virtual schema the gateway's transaction log, of which every database is a derived view
+  (ADR-216).
 * **A SQL gateway in front of the database.** It speaks the database's wire protocol and forwards each client's own
   login. It passes SQL through unchanged and replicates schemas to subscriber databases through its own transaction
   log, with a chained checksum per transaction: a captured replicable schema is read from the database's write-ahead log,
