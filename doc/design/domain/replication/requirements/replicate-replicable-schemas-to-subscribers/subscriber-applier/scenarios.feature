@@ -100,9 +100,10 @@ Feature: subscriber-applier
     When the DBA removes the hand-made transfer 12 from "rewind-bank-copy"
     Then "rewind-bank-copy" applies the transfers 12 and 13 once, in log order, and holds the same rows as "rewind-bank"
 
-  @pending @id:scn~replication.subscriber-applier-answers-the-reference-before-a-lagging-subscriber~1
+  @id:scn~replication.subscriber-applier-answers-the-reference-before-a-lagging-subscriber~1
   # Covers: req~replicate-replicable-schemas-to-subscribers~1
   # Covers: uc~replication.subscriber-applier~1
+  # Needs: at
   Scenario: Answer a synchronous write from the reference while a subscriber waits on a lock
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
     And a session of the DBA holds a lock on "bank.transfers" of "rewind-bank-copy"

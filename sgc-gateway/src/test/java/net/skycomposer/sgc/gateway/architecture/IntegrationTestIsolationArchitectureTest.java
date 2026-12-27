@@ -48,11 +48,12 @@ class IntegrationTestIsolationArchitectureTest {
     private static final String SHARED_DATABASE = "org.testcontainers.postgresql.PostgreSQLContainer";
     /**
      * Tests whose role and grant SQL is their subject, not their setup: statements a parser reads, the collision
-     * handling of concurrent grants, the grants the catalog reads, and this rule's own examples.
+     * handling of concurrent grants, the grants the catalog reads, a grant a subscriber lacks, and this rule's own
+     * examples.
      */
     private static final Set<String> ROLE_SQL_IS_THE_SUBJECT = Set.of("PostgresqlStatementAnalyzerTest.java",
             "DatabaseCollisionsTest.java", "SharedTestDatabaseIT.java", "PostgresqlStructureCatalogIT.java", "FreshDatabaseSetupTest.java", "DbaProvidesIdentitiesArchitectureTest.java",
-            "IntegrationTestIsolationArchitectureTest.java");
+            "IntegrationTestIsolationArchitectureTest.java", "StatementRouterUseCaseAcceptanceTest.java");
 
     static ArchRule testsCarryTheTagOfTheirEnvironment(final JavaClasses classes) {
         return classes().that(declareTests()).should(carryTheTagOfTheirEnvironment(classes)).allowEmptyShould(true)

@@ -35,6 +35,18 @@ public interface LogApplier {
         long position(String schema) throws ProviderException;
 
         /**
+         * Reads a schema's applied position as it is committed now, without creating anything, and ends the read's
+         * transaction, so a read routed to this database right after includes at least this position.
+         *
+         * @param schema the schema
+         * @return the schema's applied position, 0 when it has none
+         * @throws ProviderException when the database refuses it
+         */
+        default long appliedPosition(final String schema) throws ProviderException {
+            return position(schema);
+        }
+
+        /**
          * Applies a batch in one database transaction: first the fence of the leader's term, then each member after the
          * applied position in a savepoint of its own; a data error rolls the member back to its savepoint and keeps it
          * as a dead letter, a conflict commits the members before it and stops; the position moves to the last

@@ -30,6 +30,10 @@ public final class RecordingProviders implements DatabaseProviderLoader {
     private final List<LoginCredentials> logins = new CopyOnWriteArrayList<>();
     private final AtomicInteger closed = new AtomicInteger();
     private volatile boolean standIn;
+    /** The passwords the stand-in of the database's token validation logs a token's role in with, by role. */
+    private final java.util.Map<String, String> tokenPasswords = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The databases whose next statement fails before its first row. */
+    private final Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** @param installed the gateway's installed providers */
     public RecordingProviders(final DatabaseProviderLoader installed) {
@@ -39,6 +43,22 @@ public final class RecordingProviders implements DatabaseProviderLoader {
     /** Opens the next sessions on the stand-in, without a database. */
     public void standIn() {
         this.standIn = true;
+    }
+
+    /**
+     * Stands in for the database's validation of a token login (OAUTHBEARER): a token's session of the role opens with
+     * the role's password, as the shared PostgreSQL takes no tokens, so its statements run on the real database.
+     *
+     * @param role     the role
+     * @param password its password
+     */
+    public void openTokensWithPassword(final String role, final String password) {
+        this.tokenPasswords.put(role, password);
+    }
+
+    /** @param database the database whose next statement fails before its first row, as when the database ends it */
+    public void failNextStatementOn(final String database) {
+        this.failing.add(database);
     }
 
     /** @return every login a provider was asked to open, in order */
@@ -90,23 +110,35 @@ public final class RecordingProviders implements DatabaseProviderLoader {
         public ProviderSession open(final ProviderEndpoint endpoint, final LoginCredentials login)
                 throws ProviderException {
             RecordingProviders.this.logins.add(login);
-            final ProviderSession session = RecordingProviders.this.standIn ? standInSession()
-                    : this.provider.open(endpoint, login);
-            return new ClosingRecorded(session);
+            final String password = login instanceof LoginCredentials.Token
+                    ? RecordingProviders.this.tokenPasswords.get(login.user()) : null;
+            final ProviderSession session;
+            if (password != null) {
+                session = this.provider.open(endpoint, new LoginCredentials.Password(login.user(),
+                        password.toCharArray()));
+            } else {
+                session = RecordingProviders.this.standIn ? standInSession() : this.provider.open(endpoint, login);
+            }
+            return new ClosingRecorded(session, endpoint.reference().name());
         }
     }
 
     /** A session that counts its close. */
     private final class ClosingRecorded implements ProviderSession {
         private final ProviderSession session;
+        private final String database;
 
-        ClosingRecorded(final ProviderSession session) {
+        ClosingRecorded(final ProviderSession session, final String database) {
             this.session = session;
+            this.database = database;
         }
 
         @Override
         public net.skycomposer.sgc.database.spi.StatementResult execute(final String sql)
                 throws ProviderException {
+            if (RecordingProviders.this.failing.remove(this.database)) {
+                throw new ProviderException("57P01", "terminating connection due to administrator command", null);
+            }
             return this.session.execute(sql);
         }
 

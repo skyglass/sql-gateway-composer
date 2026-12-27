@@ -192,14 +192,21 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
             }
         }
         final Tally tally = new Tally();
+        final java.util.Set<String> references = exclusive.values().stream().map(List::getFirst)
+                .collect(java.util.stream.Collectors.toSet());
+        boolean reported = false;
         for (final Map.Entry<String, List<SchemaLog>> database : behind.entrySet()) {
+            if (!reported && !references.contains(database.getKey())) {
+                reported = true;
+                reportExclusive(exclusive, tally, true);
+            }
             applyDatabase(database.getKey(), database.getValue(), exclusive, tally);
             if (tally.fenced) {
                 break;
             }
         }
         if (!tally.fenced) {
-            reportExclusive(exclusive, tally);
+            reportExclusive(exclusive, tally, !reported);
         }
         final boolean checkedBefore = this.registrationsChecked;
         if (!tally.fenced && registrationCheckDue()) {
@@ -324,15 +331,21 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
      * Tells the instance group how far every database of each exclusive schema applied its log: the lowest position
      * of them all, so the log keeps what a database still has to apply, with the reference's outcomes at once, so a
      * client is answered without waiting for a subscriber; while a database's position is unknown, the position stays.
+     * The run reports the outcomes once its references applied, before any subscriber, and the positions again at its
+     * end.
+     *
+     * @param withOutcomes whether the report carries the references' outcomes, which a run reports once
      */
-    private void reportExclusive(final Map<String, List<String>> exclusive, final Tally tally) {
+    private void reportExclusive(final Map<String, List<String>> exclusive, final Tally tally,
+            final boolean withOutcomes) {
         for (final Map.Entry<SchemaLog, Map<String, Long>> reached : tally.reached.entrySet()) {
             final SchemaLog schemaLog = reached.getKey();
             final long known = this.log.appliedPosition(schemaLog.reference(), schemaLog.schema());
             final List<String> databases = databasesOf(schemaLog, exclusive);
             final long lowest = reached.getValue().keySet().containsAll(databases)
                     ? reached.getValue().values().stream().mapToLong(Long::longValue).min().orElse(known) : known;
-            final List<LogApplier.TransactionOutcome> outcomes = tally.outcomes.getOrDefault(schemaLog, List.of());
+            final List<LogApplier.TransactionOutcome> outcomes = withOutcomes
+                    ? tally.outcomes.getOrDefault(schemaLog, List.of()) : List.of();
             if (lowest > known || !outcomes.isEmpty()) {
                 this.log.applied(schemaLog.reference(), schemaLog.schema(), Math.max(lowest, known), outcomes);
             }

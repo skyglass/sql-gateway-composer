@@ -64,6 +64,8 @@ public final class OwnWebSocketInstance implements AutoCloseable {
                 new WebSocketConnector.Settings(0, options.maxMessageSize(), 4_194_304, Duration.ofMinutes(5)));
         this.connector.decideStatements(Optional.ofNullable(application.getBeanProvider(ProtocolSession.class)
                 .getIfAvailable()));
+        this.connector.routeReads(Optional.ofNullable(application.getBeanProvider(
+                net.skycomposer.sgc.gateway.intake.application.service.StatementRouterUseCase.class).getIfAvailable()));
         this.connector.customize(this.server);
         try {
             this.server.start();

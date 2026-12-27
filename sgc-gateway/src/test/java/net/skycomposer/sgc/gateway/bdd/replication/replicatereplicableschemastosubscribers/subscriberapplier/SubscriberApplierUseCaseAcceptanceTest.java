@@ -45,6 +45,9 @@ public class SubscriberApplierUseCaseAcceptanceTest {
     private int handMade;
     private boolean refusedDuplicate;
     private String backedUp;
+    private java.sql.Connection held;
+    private ReplicatedWritePinnerUseCaseAcceptanceTest.Answer written;
+    private Duration answeredIn;
 
     SubscriberApplierUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
             final ExclusiveWriteSubmitterUseCaseAcceptanceTest submitter,
@@ -52,6 +55,55 @@ public class SubscriberApplierUseCaseAcceptanceTest {
         this.pinner = pinner;
         this.submitter = submitter;
         this.application = application;
+    }
+
+    @Given("a session of the DBA holds a lock on {string} of {string}")
+    public void theDbaHoldsALock(final String table, final String database) throws SQLException {
+        this.held = ReplicatedWritePinnerUseCaseAcceptanceTest.ownerSession(database);
+        this.held.setAutoCommit(false);
+        try (java.sql.Statement statement = this.held.createStatement()) {
+            statement.execute("LOCK TABLE " + table + " IN EXCLUSIVE MODE");
+        }
+    }
+
+    // [at -> scn~replication.subscriber-applier-answers-the-reference-before-a-lagging-subscriber~1]
+    @When("teller writes a transfer synchronously through the gateway")
+    public void tellerWritesSynchronously() throws SQLException {
+        this.before = ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(REFERENCE);
+        final long start = System.nanoTime();
+        this.written = this.pinner.run(TELLER, "INSERT INTO bank.transfers (id, amount, booked_at) VALUES "
+                + "(gen_random_uuid(), 4242, now())");
+        this.answeredIn = Duration.ofNanos(System.nanoTime() - start);
+    }
+
+    @Then("the write is answered within its deadline from the outcome of {string}")
+    public void theWriteIsAnsweredFromTheReference(final String database) throws SQLException {
+        assertThat((Throwable) this.written.error()).isNull();
+        assertThat(this.written.updateCount()).isEqualTo(1);
+        assertThat(this.answeredIn).isLessThan(this.application.getEnvironment()
+                .getProperty("sgc.gateway.journal.synchronous-timeout", Duration.class, Duration.ofSeconds(30)));
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database)).isEqualTo(this.before + 1);
+        assertThat(ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(SUBSCRIBER)).isEqualTo(this.before);
+    }
+
+    @Then("{string} applies the transfer once the lock is released")
+    public void itAppliesOnceReleased(final String database) throws SQLException {
+        this.held.rollback();
+        this.held.close();
+        this.held = null;
+        Awaitility.await().atMost(Duration.ofSeconds(15)).until(
+                () -> ExclusiveWriteSubmitterUseCaseAcceptanceTest.appliedPosition(database) == this.before + 1);
+        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(database,
+                "SELECT count(*) FROM bank.transfers WHERE amount = 4242")).isEqualTo("1");
+    }
+
+    @io.cucumber.java.After(order = 20_000)
+    public void releaseTheLock() throws SQLException {
+        if (this.held != null) {
+            this.held.rollback();
+            this.held.close();
+            this.held = null;
+        }
     }
 
     @Given("schema {string} is declared exclusive replicable on {string} and {string} with table {string}")

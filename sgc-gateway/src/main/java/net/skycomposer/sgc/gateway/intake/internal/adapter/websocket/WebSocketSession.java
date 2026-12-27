@@ -442,6 +442,7 @@ public final class WebSocketSession implements Session.Listener {
             case SET_ATTRIBUTES -> {
                 session.setAttributes(NeutralMessages.autocommit(message), NeutralMessages.currentSchema(message),
                         NeutralMessages.readOnly(message));
+                NeutralMessages.maxReadLagTransactions(message).ifPresent(session::acceptReadLag);
                 yield NeutralMessages.ok(NeutralMessages.attributes(session.attributes()));
             }
             case COMMIT -> {

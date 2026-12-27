@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ import net.skycomposer.sgc.database.spi.SessionSettings;
 import net.skycomposer.sgc.database.spi.StatementResult;
 import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.intake.domain.NeutralProtocolAdmission;
+import net.skycomposer.sgc.gateway.intake.domain.ReadFloor;
 import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 
 /**
@@ -49,6 +51,8 @@ public final class NeutralSession implements AutoCloseable {
     public static final String CURRENT_SCHEMA = "currentSchema";
     /** The attribute that makes the session's transactions read-only. */
     public static final String READ_ONLY = "readOnly";
+    /** The attribute of the most lag, in transactions, the session accepts for a routed read (ADR-84). */
+    public static final String MAX_READ_LAG_TRANSACTIONS = "maxReadLagTransactions";
     private static final String UNKNOWN_HANDLE = "E-SGC-55";
     private static final String COMMIT = "COMMIT";
     private static final String ROLLBACK = "ROLLBACK";
@@ -64,7 +68,18 @@ public final class NeutralSession implements AutoCloseable {
      * @param kept       the login the gateway can open another session with
      */
     record Decisions(ClientStatements statements, SessionRole role, OwnStatements own,
-            Optional<LoginCredentials> kept) {
+            Optional<LoginCredentials> kept, Optional<Reads> reads) {
+        /**
+         * @param statements the decisions
+         * @param role       the login the session's statements run as
+         * @param own        the gateway's answers to its own statements
+         * @param kept       the login the gateway can open another session with
+         */
+        Decisions(final ClientStatements statements, final SessionRole role, final OwnStatements own,
+                final Optional<LoginCredentials> kept) {
+            this(statements, role, own, kept, Optional.empty());
+        }
+
         /**
          * @param statements the decisions
          * @param role       the login the session's statements run as
@@ -72,6 +87,30 @@ public final class NeutralSession implements AutoCloseable {
         Decisions(final ClientStatements statements, final SessionRole role) {
             this(statements, role, OwnStatements.NONE, Optional.empty());
         }
+    }
+
+    /**
+     * The routing of a session's reads of exclusive replicable virtual schemas (ADR-84).
+     *
+     * @param router routes each read
+     * @param opener opens a session of the client's own login on a subscriber
+     */
+    /** The SQLSTATE of a read that no database of its schema can answer yet (E-SGC-187). */
+    private static final String NOT_CAUGHT_UP = "55000";
+
+    record Reads(ReadRouter router, Opener opener) {
+    }
+
+    /** Opens a session of the client's own login on one of a schema's databases. */
+    @FunctionalInterface
+    interface Opener {
+        /**
+         * @param database the database
+         * @param login    the client's own login
+         * @return a session of the login on the database
+         * @throws ProviderException when the database refuses the login
+         */
+        ProviderSession open(String database, LoginCredentials login) throws ProviderException;
     }
 
     /** The gateway's answers to its own statements in one session, such as those of long reads (ADR-66, ADR-144). */
@@ -121,6 +160,17 @@ public final class NeutralSession implements AutoCloseable {
     private final ClientStatements decisions;
     private final OwnStatements own;
     private final Optional<LoginCredentials> kept;
+    private final Optional<Reads> reads;
+    /** The session's sessions on the subscribers its reads were routed to, by database. */
+    private final Map<String, ProviderSession> replicas = new LinkedHashMap<>();
+    /** The sessions the open results were read on, by handle, when not on the session's own. */
+    private final Map<Integer, ProviderSession> resultSessions = new ConcurrentHashMap<>();
+    private ReadFloor floor = ReadFloor.none();
+    private OptionalLong maxReadLag = OptionalLong.empty();
+    /** Whether a statement other than a routed read ran since the last routed read. */
+    private boolean wrote = true;
+    /** Whether a statement changed a setting of the session, so another session of its login would differ. */
+    private boolean settingsChanged;
     private final SessionRole login;
     /** Whether a statement set the session's authorization or role, so its grants are not the login's (ADR-150). */
     private boolean authorizationSet;
@@ -154,6 +204,7 @@ public final class NeutralSession implements AutoCloseable {
         this.decisions = decisions.statements();
         this.own = decisions.own();
         this.kept = decisions.kept();
+        this.reads = decisions.reads();
         this.login = decisions.role();
         lease.end().thenAccept(refused -> this.end.complete(new Refusal(refused.sqlState(), refused.message())));
         tokenEnd.thenAccept(message -> this.end.complete(new Refusal(TOKEN_EXPIRED, message)));
@@ -178,9 +229,90 @@ public final class NeutralSession implements AutoCloseable {
         }
         final Optional<GatewayAnswer> decided = decide(ClientStatement.unbound(sql, status()));
         if (decided.isEmpty()) {
+            final Optional<StatementRouterUseCase.Plan> plan = plan(sql);
+            if (plan.isPresent()) {
+                return routed(sql, plan.get(), firstChunk);
+            }
+            this.wrote = true;
             return ran(sql, () -> answer(this.session.execute(sql), firstChunk));
         }
+        this.wrote = true;
         return answered(decided.get(), sql, List.of(), () -> answer(this.session.execute(sql), firstChunk));
+    }
+
+    /**
+     * @return the routed read of an exclusive replicable virtual schema, outside a transaction; empty for any other
+     *         statement, or a session without routing
+     */
+    private Optional<StatementRouterUseCase.Plan> plan(final String sql) throws ProviderException {
+        if (this.reads.isEmpty() || !this.autocommitOn) {
+            return Optional.empty();
+        }
+        return this.reads.get().router().plan(sql, searchPath().schema(), repeatable());
+    }
+
+    /**
+     * @return whether the gateway can open another session of the client's login that reads as this one: a token
+     *         login, whose session has changed none of its settings or its role
+     */
+    private boolean repeatable() {
+        return this.kept.filter(LoginCredentials.Token.class::isInstance).isPresent() && !this.settingsChanged
+                && !this.authorizationSet && !this.roleSet;
+    }
+
+    /**
+     * Runs a routed read on the first of its schema's databases that admits it, and names its read boundary (ADR-84);
+     * after a write of the session, the floor first rises to the reference's applied position, which includes it.
+     */
+    // [impl -> dsn~read-write-routing~1]
+    private NeutralResult routed(final String sql, final StatementRouterUseCase.Plan plan, final int firstChunk)
+            throws ProviderException {
+        final Reads routing = this.reads.get();
+        final boolean afterWrite = this.wrote;
+        final StatementRouterUseCase.Answer read = routing.router().read(plan, this.floor, this.maxReadLag,
+                this.login.login(), afterWrite, database -> database.equals(plan.reference())
+                        ? this.session.execute(sql)
+                        : replica(routing, database).execute(sql));
+        this.wrote = false;
+        this.floor = this.floor.raisedTo(read.boundary());
+        final ProviderSession answering = read.database().equals(plan.reference()) ? this.session
+                : this.replicas.get(read.database());
+        final NeutralResult answer = answer(read.result(), firstChunk);
+        if (answer instanceof final NeutralResult.ResultSet rows) {
+            if (rows.more() && answering != this.session) {
+                this.resultSessions.put(rows.handle(), answering);
+            }
+            return rows.bounded(read.boundary());
+        }
+        return answer;
+    }
+
+    /**
+     * @return the session's read-only session on a subscriber, opened with the client's own login on the first read
+     *         routed there; a subscriber whose session still holds an open result refuses the read, so the next
+     *         database answers it
+     */
+    private ProviderSession replica(final Reads routing, final String database) throws ProviderException {
+        ProviderSession replica = this.replicas.get(database);
+        if (replica != null && this.resultSessions.containsValue(replica)) {
+            throw new ProviderException(NOT_CAUGHT_UP,
+                    "The session's session on " + database + " still holds an open result.", null);
+        }
+        if (replica == null) {
+            replica = routing.opener().open(database, this.kept.orElseThrow());
+            try {
+                replica.setReadOnly(true);
+            } catch (final ProviderException refused) {
+                replica.close();
+                throw refused;
+            }
+            this.replicas.put(database, replica);
+        }
+        final String current = searchPath().schema();
+        if (!current.isEmpty()) {
+            replica.setCurrentSchema(current);
+        }
+        return replica;
     }
 
     /**
@@ -318,6 +450,7 @@ public final class NeutralSession implements AutoCloseable {
     public void closeResult(final int handle) throws ProviderException {
         known(this.results, handle, "result").close();
         this.results.remove(handle);
+        this.resultSessions.remove(handle);
     }
 
     /**
@@ -341,6 +474,9 @@ public final class NeutralSession implements AutoCloseable {
         attributes.put(AUTOCOMMIT, this.autocommitOn);
         attributes.put(CURRENT_SCHEMA, this.session.currentSchema());
         attributes.put(READ_ONLY, this.readOnly);
+        if (this.maxReadLag.isPresent()) {
+            attributes.put(MAX_READ_LAG_TRANSACTIONS, this.maxReadLag.getAsLong());
+        }
         return attributes;
     }
 
@@ -371,6 +507,13 @@ public final class NeutralSession implements AutoCloseable {
                 this.lease.inTransaction(false);
             }
         }
+    }
+
+    /**
+     * @param maxReadLagTransactions the most lag, in transactions, the session accepts for a routed read; empty for any
+     */
+    public void acceptReadLag(final OptionalLong maxReadLagTransactions) {
+        this.maxReadLag = maxReadLagTransactions;
     }
 
     /** @throws ProviderException when the database refuses the commit */
@@ -435,6 +578,7 @@ public final class NeutralSession implements AutoCloseable {
     @Override
     public void close() {
         try {
+            this.replicas.values().forEach(ProviderSession::close);
             this.session.close();
         } finally {
             this.lease.close();
@@ -538,7 +682,7 @@ public final class NeutralSession implements AutoCloseable {
             }
             case GatewayAnswer.Completed completed -> {
                 warn(completed.warning());
-                yield new NeutralResult.RowCount(0);
+                yield new NeutralResult.RowCount(changedRows(completed.commandTag()));
             }
             case GatewayAnswer.Rows rows -> rows(rows);
         };
@@ -636,6 +780,7 @@ public final class NeutralSession implements AutoCloseable {
             return;
         }
         this.schema = null;
+        this.settingsChanged = true;
         if (RESETS_AUTHORIZATION.matcher(sql).find() || DISCARDS_ALL.matcher(sql).find()) {
             this.authorizationSet = false;
             this.roleSet = false;
@@ -681,6 +826,19 @@ public final class NeutralSession implements AutoCloseable {
             }
         }
         return SessionSearchPath.of(this.schema);
+    }
+
+    /** @return the rows a command tag such as {@code INSERT 0 1} or {@code UPDATE 3} names, 0 for none */
+    static long changedRows(final String commandTag) {
+        if (commandTag == null) {
+            return 0;
+        }
+        final String[] words = commandTag.trim().split(" ");
+        try {
+            return words.length > 1 ? Long.parseLong(words[words.length - 1]) : 0;
+        } catch (final NumberFormatException _) {
+            return 0;
+        }
     }
 
     private static long count(final NeutralResult result) {

@@ -310,6 +310,11 @@ public class ReplicatedWritePinnerUseCaseAcceptanceTest {
         return apply;
     }
 
+    /** @return the teller's password, which its token's stand-in logs in with */
+    public String tellerPassword() {
+        return this.teller.password();
+    }
+
     /**
      * Creates a login role with the scenario's password, which holds nothing.
      *

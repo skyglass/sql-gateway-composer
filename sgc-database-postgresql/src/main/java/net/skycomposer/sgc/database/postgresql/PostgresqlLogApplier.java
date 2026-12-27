@@ -191,6 +191,19 @@ final class PostgresqlLogApplier implements LogApplier {
             }
         }
 
+        // [impl -> dsn~read-write-routing~1]
+        @Override
+        public long appliedPosition(final String bufferedSchema) throws ProviderException {
+            try {
+                final long position = read(this.positionOf, bufferedSchema);
+                this.connection.commit();
+                return position;
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
+            }
+        }
+
         private void rollbackQuietly(final SQLException cause) {
             try {
                 this.connection.rollback();

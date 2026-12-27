@@ -2585,12 +2585,14 @@ Needs: impl, utest
 #### ADR-84: Reads go to caught-up subscribers, everything else to the reference
 `dsn~read-write-routing~1`
 
-A statement is classified by the session's transaction state and a conservative classifier of the dialect (`SqlDialect.isProvenReadOnly`); a proven read-only statement outside a transaction goes to a subscriber whose applied position is at least the session's last write position (from the journal), any other statement to the reference. Uncertain means reference.
+A statement is classified by the session's transaction state and the reference's statement grammar: a read of exactly one exclusive replicable virtual schema, outside an explicit transaction and not prepared, from a session whose login the gateway can open again (a token login of `sgc-jdbc`, with no setting or role changed), goes to the first of the schema's subscribers, then the reference, that admits the session's read floor and its accepted lag; any other statement goes to the reference. Uncertain means reference. The gateway reads each database's applied position with its apply login just before the read, names it in the answer as the read boundary, and raises the session's floor to it; after a write, the floor first rises to the reference's applied position, which includes the write. A subscriber that refuses the read or fails before its first row leaves it to the next database, with one warning per database, role, and SQLSTATE. When no database admits the read within `sgc.gateway.intake.read-position-wait`, it is refused with `55000`; a subscriber session is read-only, so a read that writes fails there instead of changing a copy.
 
-Status: proposed
+Status: draft
 
 Covers:
 - `constr~horizontal-scalability~1`
+
+Needs: impl, utest
 
 #### ADR-85: Connections are pooled per login identity and reused between transactions
 `dsn~connections-pooled-per-identity~1`

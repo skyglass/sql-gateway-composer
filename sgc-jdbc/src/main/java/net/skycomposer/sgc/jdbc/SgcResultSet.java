@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Map;
 import java.util.UUID;
 
@@ -34,9 +35,11 @@ import tools.jackson.databind.node.ObjectNode;
  * A forward-only result of the gateway's protocol: the rows of its first answer, then each further chunk fetched when
  * the cursor reaches it. Not thread-safe, as JDBC result sets are not.
  */
-final class SgcResultSet implements UnsupportedResultSetMethods {
+final class SgcResultSet implements UnsupportedResultSetMethods, RoutedResult {
     private static final String RESULT_SET_HANDLE = "resultSetHandle";
     private static final String HAS_MORE = "hasMore";
+    private static final String READ_BOUNDARY = "readBoundary";
+    private final OptionalLong boundary;
     private final Statement statement;
     private final GatewaySession session;
     private final int generation;
@@ -68,6 +71,8 @@ final class SgcResultSet implements UnsupportedResultSetMethods {
         this.generation = session == null ? GatewaySession.ANY_GENERATION : session.generation();
         resultSet.path("columns").forEach(column -> this.columns.add(Column.of(column)));
         this.handle = resultSet.path(RESULT_SET_HANDLE).asLong(0);
+        this.boundary = resultSet.path(READ_BOUNDARY).isIntegralNumber()
+                ? OptionalLong.of(resultSet.path(READ_BOUNDARY).asLong()) : OptionalLong.empty();
         this.more = resultSet.path(HAS_MORE).asBoolean(false) && this.handle != 0;
         this.rows = Values.rows(resultSet.path("rows"));
         this.received = this.rows.size();
@@ -683,6 +688,11 @@ final class SgcResultSet implements UnsupportedResultSetMethods {
     @Override
     public void clearWarnings() {
         // The gateway's protocol carries no warnings of a result.
+    }
+
+    @Override
+    public OptionalLong readBoundary() {
+        return this.boundary;
     }
 
     @Override
