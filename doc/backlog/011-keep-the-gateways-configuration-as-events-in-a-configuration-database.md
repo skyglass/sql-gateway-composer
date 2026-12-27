@@ -16,7 +16,6 @@ Give the gateway its configuration database, migrated by Flyway, and persist its
 
 ## Dependencies
 
-* `keep-events-as-the-only-source-of-truth`
 
 ## Demo Slice (Rewind Bank)
 

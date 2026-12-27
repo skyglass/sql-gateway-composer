@@ -13,8 +13,8 @@ Measure throughput and latency of Rewind Bank's transactions and reads through t
 
 ## Dependencies
 
+* `record-the-domain-events-of-every-save-and-answer-as-of-any-time`
 * `route-reads-to-subscribers-and-writes-to-the-reference`
-* `correct-an-event-by-rewinding-and-replaying`
 
 ## Demo Slice (Rewind Bank)
 

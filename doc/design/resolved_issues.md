@@ -655,4 +655,10 @@ Maintainer, 2026-12-25: "confirm all".
 * The gateway turns any relational database into a distributed database without a message broker: it builds what
   makes a database distributed and leaves single-node work to the database (ADR-216's open point, AGENTS.md), and the
   log is proven under faults (`prove-the-log-under-faults`, OS-1) (maintainer, 2026-12-27: "confirm").
+* The event-sourcing framework of the project's own composer (41 issues, from generated aggregates to corrections) moves
+  to OS-2 as superseded by Semantic Graph Composer, and `move-the-gateways-configuration-onto-composer-aggregates` as
+  superseded by ADR-77; the gateway's own part of phase 3 is
+  `record-the-domain-events-of-every-save-and-answer-as-of-any-time` (OS-1), which takes the client library's answer to
+  the consultation of 2026-12-27 on consumer groups, handlers, snapshots, history tables, deadlines, and corrections
+  (maintainer, 2026-12-27: "confirm all").
 
