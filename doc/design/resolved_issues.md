@@ -661,4 +661,11 @@ Maintainer, 2026-12-25: "confirm all".
   `record-the-domain-events-of-every-save-and-answer-as-of-any-time` (OS-1), which takes the client library's answer to
   the consultation of 2026-12-27 on consumer groups, handlers, snapshots, history tables, deadlines, and corrections
   (maintainer, 2026-12-27: "confirm all").
+* The gap review of GH-117 (maintainer, 2026-12-27: "confirm all"): a read goes to a subscriber only for a login the
+  gateway can repeat; a role the subscriber refuses falls back to the reference; the position is read in the read's own
+  snapshot; reads are monotonic per session; the read boundary and the accepted lag are a protocol status and a
+  session setting; a subscriber failing before the first row falls back (`route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`);
+  readiness checks the readers' grants on every subscriber (`check-the-provided-grants-at-readiness-and-report-health`);
+  the captured schema reuses the router (`route-reads-to-subscribers-and-writes-to-the-reference`); the slides, the
+  video, and the run on AWS are `present-the-exclusive-replicable-virtual-schema-demo`.
 

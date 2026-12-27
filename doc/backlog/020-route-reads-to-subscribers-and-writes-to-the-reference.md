@@ -10,6 +10,10 @@ Scale reads out to caught-up subscribers while every session still reads its own
 
 * `StatementRoute` from the session's transaction state and `SqlDialect.isProvenReadOnly` (ADR-84); the session's last write position comes from the journal entry of its last commit; subscribers report their applied position.
 * Uncertain statements, explicit transactions, and sessions without a caught-up subscriber go to the reference.
+* `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo` implements the router of ADR-84 for exclusive
+  replicable virtual schemas, with the routing of repeatable logins only, the fallback for a refused role, the position
+  read in the read's own snapshot, and monotonic reads; this issue reuses it for captured replicable schemas (gap
+  review of GH-117, maintainer, 2026-12-27: "confirm all").
 
 ## Dependencies
 
