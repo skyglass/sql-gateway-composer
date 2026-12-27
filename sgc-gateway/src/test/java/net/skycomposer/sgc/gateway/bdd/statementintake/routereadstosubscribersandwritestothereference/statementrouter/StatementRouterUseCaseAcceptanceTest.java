@@ -63,6 +63,9 @@ public class StatementRouterUseCaseAcceptanceTest {
     private final List<Connection> locks = new ArrayList<>();
     private RecordingProviders providers;
     private OwnWebSocketInstance instance;
+    /** The second gateway instance of a scenario with two, which the driver reconnects to. */
+    private OwnWebSocketInstance other;
+    private boolean twoInstances;
     private Connection connection;
     private CapturedLog log;
     private String database;
@@ -97,6 +100,9 @@ public class StatementRouterUseCaseAcceptanceTest {
         }
         if (this.instance != null) {
             this.instance.close();
+        }
+        if (this.other != null) {
+            this.other.close();
         }
         if (this.log != null) {
             this.log.close();
@@ -202,7 +208,7 @@ public class StatementRouterUseCaseAcceptanceTest {
 
     // [at -> scn~statement-intake.statement-router-sends-a-read-to-a-caught-up-subscriber~1]
     // [at -> scn~statement-intake.statement-router-reads-from-a-caught-up-subscriber-of-an-exclusive-schema~1]
-    // [at -> scn~statement-intake.statement-router-reads-a-password-session-from-the-reference~1]
+    // [at -> scn~statement-intake.statement-router-reads-a-password-session-from-a-caught-up-subscriber~1]
     // [at -> scn~statement-intake.statement-router-reads-again-on-the-reference-when-the-subscriber-refuses-the-role~1]
     // [at -> scn~statement-intake.statement-router-takes-a-restored-database-for-what-it-holds~1]
     // [at -> scn~statement-intake.statement-router-never-reads-behind-the-sessions-last-read~1]
@@ -285,6 +291,29 @@ public class StatementRouterUseCaseAcceptanceTest {
                 this.application.getEnvironment().getRequiredProperty(setting, Duration.class));
     }
 
+    @Given("the teller is logged in to the gateway through sgc-jdbc with a token, on two gateway instances")
+    public void tellerLogsInWithATokenOnTwoInstances() throws SQLException {
+        this.twoInstances = true;
+        logIn(true, "");
+    }
+
+    // [at -> scn~statement-intake.statement-router-keeps-the-read-floor-across-a-reconnect~1]
+    @When("the teller's gateway instance stops and the teller reads the transfers through the other one")
+    public void theInstanceStopsAndTheTellerReadsAgain() throws SQLException {
+        this.instance.drain().orTimeout(AT_ONCE.toSeconds(), java.util.concurrent.TimeUnit.SECONDS).join();
+        final Connection client = this.connection;
+        Awaitility.await().atMost(AT_ONCE).until(() -> !client.isValid(1));
+        read();
+    }
+
+    private OwnWebSocketInstance newInstance() {
+        return new OwnWebSocketInstance(this.application, new ProtocolSessionKeeperUseCase(
+                new ProtocolSessions(10, Duration.ofSeconds(20)), java.time.Clock.systemUTC()),
+                new OwnWebSocketInstance.Options(Set.of(), 1_048_576, new StandInTokenLogins(
+                        new TokenLoginAdmitterUseCase(this.realm, this.realm, PasswordLogins.POSTGRESQL, this.timer,
+                                new RecordingLog(new ArrayList<>()))), this.providers));
+    }
+
     private void logIn(final boolean token, final String options) throws SQLException {
         this.providers = new RecordingProviders(this.application.getBean(DatabaseProviderLoader.class));
         final Properties login = new Properties();
@@ -296,12 +325,12 @@ public class StatementRouterUseCaseAcceptanceTest {
         } else {
             login.setProperty("password", this.pinner.tellerPassword());
         }
-        this.instance = new OwnWebSocketInstance(this.application, new ProtocolSessionKeeperUseCase(
-                new ProtocolSessions(10, Duration.ofSeconds(20)), java.time.Clock.systemUTC()),
-                new OwnWebSocketInstance.Options(Set.of(), 1_048_576, new StandInTokenLogins(
-                        new TokenLoginAdmitterUseCase(this.realm, this.realm, PasswordLogins.POSTGRESQL, this.timer,
-                                new RecordingLog(new ArrayList<>()))), this.providers));
-        this.connection = DriverManager.getConnection("jdbc:sgc://localhost:" + this.instance.port() + "/"
+        this.instance = newInstance();
+        if (this.twoInstances) {
+            this.other = newInstance();
+        }
+        this.connection = DriverManager.getConnection("jdbc:sgc://localhost:" + this.instance.port()
+                + (this.other == null ? "" : ",localhost:" + this.other.port()) + "/"
                 + REFERENCE + "?sslrootcert=" + TestCertificateAuthority.shared().caCertificate()
                 + (token ? "&login=token" : "") + (options.isEmpty() ? "" : "&" + options), login);
     }

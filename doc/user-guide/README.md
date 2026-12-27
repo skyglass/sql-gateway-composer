@@ -360,7 +360,7 @@ from the old log's last one.
 
 #### Reads from the schema's databases
 
-A read of an exclusive replicable virtual schema through `sgc-jdbc`, logged in with a token, runs on one of the
+A read of an exclusive replicable virtual schema through `sgc-jdbc`, logged in with a token or a password, runs on one of the
 schema's databases: the subscribers first, in their declared order, then the reference. It runs on the first one that
 has applied the session's read floor: the session's own writes and the newest position its earlier reads saw. That
 way a session reads its own writes and never sees time go backwards. The gateway reads each database's applied position
@@ -373,6 +373,10 @@ try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM bank.transfer
 }
 ```
 
+A new session's first read comes from a database that has applied at least what the reference had applied when it
+started. So when `sgc-jdbc` reconnects to another gateway instance, the read after the failover never comes from a
+database behind the last read.
+
 A session that accepts only a little lag says so with `maxReadLagTransactions` in its URL, for example
 `jdbc:sgc://gateway:8765/rewind-bank?login=token&maxReadLagTransactions=0`. A read that no database can answer within
 it waits up to `sgc.gateway.intake.read-position-wait` (`5s`), and is then refused with `55000` and `E-SGC-187`;
@@ -383,7 +387,6 @@ the same privileges on every database of the schema.
 
 The reference answers every other read, with its read boundary:
 
-* the reads of a session logged in with a password;
 * the reads of PostgreSQL's own driver;
 * the reads inside an explicit transaction;
 * the reads of a prepared statement;

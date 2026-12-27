@@ -1,5 +1,5 @@
 Feature: statement-router
-  The gateway must send every write and every statement of an explicit transaction to the reference, and may send a read-only statement outside a transaction to a subscriber that has applied at least the session's read floor, so that reads scale out while every client still reads its own writes and never sees time go backwards; when no subscriber is caught up, or a statement cannot be proven read-only, it goes to the reference. Every answer of a read names its read boundary, and a session may limit the lag it accepts.
+  The gateway must send every write and every statement of an explicit transaction to the reference, and may send a read-only statement outside a transaction to a subscriber that has applied at least the session's read floor, so that reads scale out while every client still reads its own writes and never sees time go backwards, also after its driver reconnects to another gateway instance; when no subscriber is caught up, or a statement cannot be proven read-only, it goes to the reference. Every answer of a read names its read boundary, and a session may limit the lag it accepts.
 
   Background:
     Given schema "bank" is declared exclusive replicable on "rewind-bank" and "rewind-bank-copy" with table "bank.transfers"
@@ -47,15 +47,15 @@ Feature: statement-router
     Then the read runs on "rewind-bank-copy"
     And its answer names the read boundary of the last transfer
 
-  @id:scn~statement-intake.statement-router-reads-a-password-session-from-the-reference~1
+  @id:scn~statement-intake.statement-router-reads-a-password-session-from-a-caught-up-subscriber~1
   # Covers: req~route-reads-to-subscribers-and-writes-to-the-reference~1
   # Covers: uc~statement-intake.statement-router~1
   # Needs: at
-  Scenario: Read a password session from the reference
+  Scenario: Read a password session of sgc-jdbc from a caught-up subscriber
     Given the teller is logged in to the gateway through sgc-jdbc with a password
     And both databases applied the teller's three transfers
     When the teller reads the transfers outside a transaction
-    Then the read runs on "rewind-bank"
+    Then the read runs on "rewind-bank-copy"
     And its answer names the read boundary of the last transfer
 
   @id:scn~statement-intake.statement-router-reads-again-on-the-reference-when-the-subscriber-refuses-the-role~1
@@ -125,3 +125,15 @@ Feature: statement-router
     Given both databases applied the teller's three transfers
     When the teller reads the transfers through PostgreSQL's own driver
     Then the read runs on "rewind-bank"
+
+  @id:scn~statement-intake.statement-router-keeps-the-read-floor-across-a-reconnect~1
+  # Covers: req~route-reads-to-subscribers-and-writes-to-the-reference~1
+  # Covers: uc~statement-intake.statement-router~1
+  # Needs: at
+  Scenario: Keep the read floor when sgc-jdbc reconnects to another instance
+    Given the teller is logged in to the gateway through sgc-jdbc with a token, on two gateway instances
+    And the teller's last read named the read boundary of the last of 5 transfers
+    And the DBA restored "rewind-bank-copy" to its backup from before the last transfer, before the apply catches it up
+    When the teller's gateway instance stops and the teller reads the transfers through the other one
+    Then the read runs on "rewind-bank"
+    And its answer names the read boundary of the last transfer

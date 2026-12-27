@@ -167,7 +167,10 @@ public final class NeutralSession implements AutoCloseable {
     private final Map<Integer, ProviderSession> resultSessions = new ConcurrentHashMap<>();
     private ReadFloor floor = ReadFloor.none();
     private OptionalLong maxReadLag = OptionalLong.empty();
-    /** Whether a statement other than a routed read ran since the last routed read. */
+    /**
+     * Whether a statement other than a routed read ran since the last routed read; true at the start, so a new
+     * session's first read is at least at the reference's applied position, also after a reconnect to another instance.
+     */
     private boolean wrote = true;
     /** Whether a statement changed a setting of the session, so another session of its login would differ. */
     private boolean settingsChanged;
@@ -252,11 +255,12 @@ public final class NeutralSession implements AutoCloseable {
     }
 
     /**
-     * @return whether the gateway can open another session of the client's login that reads as this one: a token
-     *         login, whose session has changed none of its settings or its role
+     * @return whether the gateway can open another session of the client's login that reads as this one: a login it
+     *         keeps, a token or the password of an {@code sgc-jdbc} session, whose session has changed none of its
+     *         settings or its role
      */
     private boolean repeatable() {
-        return this.kept.filter(LoginCredentials.Token.class::isInstance).isPresent() && !this.settingsChanged
+        return this.kept.isPresent() && !this.settingsChanged
                 && !this.authorizationSet && !this.roleSet;
     }
 
