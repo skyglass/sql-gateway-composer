@@ -204,6 +204,28 @@ final class TransactionLogCompaction implements InstanceGroupEntryApplier {
         }
         final Optional<BufferedWriteLogPositions.Compacted> last = this.positions.lastCompacted(log.reference(),
                 log.schema());
+        final Optional<List<TransactionLogObject>> missing = missing(identity, chain, last);
+        if (missing.isEmpty() || missing.get().isEmpty()) {
+            return;
+        }
+        final long before = this.positions.lastPosition(log.reference(), log.schema());
+        if (last.isEmpty() && before > 0) {
+            refuse(identity, missing.get().getFirst().objectKey(), "precedes " + before
+                    + " transactions the log took before its rebuild");
+            return;
+        }
+        for (final TransactionLogObject object : missing.get()) {
+            propose(entries, log, new BufferedWriteLogPositions.Compacted(object.first(), object.last(),
+                    object.objectKey(), object.checksum(), entries.term()));
+        }
+        if (last.isEmpty()) {
+            warnRebuilt(log.schema(), missing.get().getLast().last());
+        }
+    }
+
+    /** @return the objects past the index's last range, in order; empty when one does not follow the one before */
+    private static Optional<List<TransactionLogObject>> missing(final String identity,
+            final List<TransactionLogObject> chain, final Optional<BufferedWriteLogPositions.Compacted> last) {
         long position = last.map(BufferedWriteLogPositions.Compacted::last).orElse(0L);
         String checksum = last.map(BufferedWriteLogPositions.Compacted::checksum).orElse("");
         final List<TransactionLogObject> missing = new ArrayList<>();
@@ -214,36 +236,23 @@ final class TransactionLogCompaction implements InstanceGroupEntryApplier {
             if (object.first() != position + 1 || !object.previous().equals(checksum)) {
                 refuse(identity, object.objectKey(), object.first() != position + 1
                         ? "does not follow position " + position : "breaks the chain after position " + position);
-                return;
+                return Optional.empty();
             }
             missing.add(object);
             position = object.last();
             checksum = object.checksum();
         }
-        if (missing.isEmpty()) {
-            return;
-        }
-        final long before = this.positions.lastPosition(log.reference(), log.schema());
-        if (last.isEmpty() && before > 0) {
-            refuse(identity, missing.getFirst().objectKey(), "precedes " + before
-                    + " transactions the log took before its rebuild");
-            return;
-        }
-        for (final TransactionLogObject object : missing) {
-            propose(entries, log, new BufferedWriteLogPositions.Compacted(object.first(), object.last(),
-                    object.objectKey(), object.checksum(), entries.term()));
-        }
-        if (last.isEmpty()) {
-            final String schema = log.schema();
-            final long rebuilt = position;
-            LOG.log(System.Logger.Level.WARNING, () -> ErrorMessage.warning("W-SGC-185")
-                    .message("The transaction log of schema {{schema}} was rebuilt from its per-log objects up to "
-                            + "position {{position}}; transactions after it were only in the instance group.",
-                            schema, rebuilt)
-                    .mitigation("Compare each database's applied position of the schema with the position; a database "
-                            + "past it holds transactions the log no longer has, so make it the same as the reference.")
-                    .toString());
-        }
+        return Optional.of(missing);
+    }
+
+    private static void warnRebuilt(final String schema, final long rebuilt) {
+        LOG.log(System.Logger.Level.WARNING, () -> ErrorMessage.warning("W-SGC-185")
+                .message("The transaction log of schema {{schema}} was rebuilt from its per-log objects up to "
+                        + "position {{position}}; transactions after it were only in the instance group.",
+                        schema, rebuilt)
+                .mitigation("Compare each database's applied position of the schema with the position; a database "
+                        + "past it holds transactions the log no longer has, so make it the same as the reference.")
+                .toString());
     }
 
     private static void refuse(final String identity, final String key, final String reason) {

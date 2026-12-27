@@ -40,8 +40,7 @@ class TransactionLogCompactionIT {
 
     // [itest -> dsn~transaction-log-in-object-storage~1]
     @Test
-    void twoCompactorsAndAFormerLeaderLeaveOneChainedLogThatEveryPeerReadsTheSame(@TempDir final Path directory)
-            throws Exception {
+    void twoCompactorsAndAFormerLeaderLeaveOneChainedLogThatEveryPeerReadsTheSame(@TempDir final Path directory) {
         final FileSystemObjectStorage storage = new FileSystemObjectStorage(directory.resolve("bucket"));
         try (InstanceGroupPeers peers = InstanceGroupPeers.of(directory.resolve("group"), 3,
                 TestCertificateAuthority.instances())) {

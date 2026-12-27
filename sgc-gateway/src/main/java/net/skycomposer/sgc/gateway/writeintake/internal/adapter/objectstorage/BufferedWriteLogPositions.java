@@ -147,14 +147,6 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     }
 
     /**
-     * A transaction committed in a schema's log.
-     *
-     * @param position      its position in its schema's log, from 1
-     * @param transactionId its ID
-     * @param objectKey     the key of its batch's object
-     * @param ordinal       its place in the batch, from 0
-     */
-    /**
      * A range of an exclusive log rewritten into one per-log object.
      *
      * @param first     its first position
@@ -166,6 +158,14 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
     record Compacted(long first, long last, String objectKey, String checksum, long term) {
     }
 
+    /**
+     * A transaction committed in a schema's log.
+     *
+     * @param position      its position in its schema's log, from 1
+     * @param transactionId its ID
+     * @param objectKey     the key of its batch's object
+     * @param ordinal       its place in the batch, from 0
+     */
     record Committed(long position, String transactionId, String objectKey, int ordinal, long acceptedAt) {
         Committed(final long position, final String transactionId, final String objectKey, final int ordinal) {
             this(position, transactionId, objectKey, ordinal, 0);
@@ -520,10 +520,6 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         woken.forEach(wait -> wait.complete(null));
     }
 
-    /**
-     * @param time epoch milliseconds
-     * @return the batch objects whose transactions were all applied at or before the time, oldest first
-     */
     /** @return the log identity of each exclusive replicable virtual schema's log, by its log */
     synchronized Map<LogId, String> exclusiveLogs() {
         return Map.copyOf(this.exclusiveLogs);
@@ -618,6 +614,10 @@ public final class BufferedWriteLogPositions implements InstanceGroupEntryApplie
         return Set.copyOf(this.ended);
     }
 
+    /**
+     * @param time epoch milliseconds
+     * @return the batch objects whose transactions were all applied at or before the time, oldest first
+     */
     synchronized List<String> releasedUpTo(final long time) {
         return this.released.entrySet().stream().filter(entry -> entry.getValue() <= time).map(Map.Entry::getKey)
                 .toList();
