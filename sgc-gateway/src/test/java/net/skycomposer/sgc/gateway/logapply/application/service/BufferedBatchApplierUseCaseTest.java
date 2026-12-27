@@ -95,7 +95,11 @@ class BufferedBatchApplierUseCaseTest {
         }
     };
 
-    private final BufferedBatchApplierUseCase applier = new BufferedBatchApplierUseCase(this.log, reference -> {
+    /** The fixture's clock of the registration check: each run passes the interval, unless the clock stands still. */
+    private long nanos;
+    private boolean clockStandsStill;
+    private final BufferedBatchApplierUseCase applier = new BufferedBatchApplierUseCase(new BufferedBatchApplierUseCase
+            .Sources(this.log, reference -> {
         if (this.unreachable.contains(reference)) {
             throw new ProviderException("08001", "connection refused", null);
         }
@@ -104,8 +108,9 @@ class BufferedBatchApplierUseCaseTest {
         }
         ++this.opened;
         return Optional.of(session(reference));
-    }, () -> this.leaderTerm, new BufferedApplyBatch.Limits(2, 100, 1_000_000), (reference, schema, done, duration) -> ++this.metered,
-            this.announced::add, this.registrations);
+    }, (reference, schema, done, duration) -> ++this.metered, this.announced::add, this.registrations, Map::of),
+            () -> this.leaderTerm, new BufferedApplyBatch.Limits(2, 100, 1_000_000), Duration.ofSeconds(5),
+            () -> this.clockStandsStill ? this.nanos : (this.nanos += Duration.ofSeconds(5).toNanos()));
 
     private LogApplier.ApplySession session(final String reference) {
         return new LogApplier.ApplySession() {
@@ -547,7 +552,8 @@ class BufferedBatchApplierUseCaseTest {
 
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Test
-    void keepsOneSessionForTheLeadersTermAndCommitsEachLaterWriteOnceWithoutReadingThePositionAgain() {
+    void keepsOneSessionForTheLeadersTermAndCommitsEachLaterWriteOnceWithoutReadingThePositionAgainWithinTheRegistrationCheckInterval() {
+        this.clockStandsStill = true;
         for (long last = 1; last <= 3; ++last) {
             this.lastPositions.put("rewind-bank/transfers", last);
             this.applier.applyAll();
@@ -557,6 +563,24 @@ class BufferedBatchApplierUseCaseTest {
         assertThat(this.positionReads).isEqualTo(1);
         assertThat(this.batches).hasSize(3).allSatisfy(batch -> assertThat(batch.members()).hasSize(1));
         assertThat(this.closed).isZero();
+        assertThat(this.applied).containsEntry("rewind-bank/transfers", 3L);
+    }
+
+    // [utest -> dsn~transaction-log-in-object-storage~1]
+    @Test
+    void readsThePositionAgainAtEachRegistrationCheckSoARestoredDatabaseReplaysFromItsRestoredPosition() {
+        this.lastPositions.put("rewind-bank/transfers", 3L);
+        this.applier.applyAll();
+        assertThat(this.applied).containsEntry("rewind-bank/transfers", 3L);
+        final int batchesBefore = this.batches.size();
+
+        this.applied.put("rewind-bank/transfers", 1L);
+        this.applier.applyAll();
+        this.applier.applyAll();
+
+        assertThat(this.opened).isEqualTo(1);
+        assertThat(this.batches.subList(batchesBefore, this.batches.size())).flatExtracting(LogApplier.Batch::members)
+                .extracting(LogApplier.Member::position).containsExactly(2L, 3L);
         assertThat(this.applied).containsEntry("rewind-bank/transfers", 3L);
     }
 
@@ -579,6 +603,7 @@ class BufferedBatchApplierUseCaseTest {
     // [utest -> dsn~batched-apply-isolates-a-failing-transaction~1]
     @Test
     void closesTheSessionOfAFailedRunAndReadsThePositionAgainInTheNextRun() {
+        this.clockStandsStill = true;
         this.lastPositions.put("rewind-bank/transfers", 1L);
         this.applier.applyAll();
         this.lastPositions.put("rewind-bank/transfers", 2L);

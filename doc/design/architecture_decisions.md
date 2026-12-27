@@ -2192,7 +2192,7 @@ Status: draft
 Covers:
 - `constr~gateway-acts-for-no-one~1`
 
-Needs: impl, utest, itest
+Needs: dsn, impl, utest, itest
 
 #### ADR-147: The access model owns client identities, the gateway owns statement policies
 `dsn~gateway-owned-statement-policies~1`
@@ -2390,6 +2390,10 @@ Measured on one laptop (2026-12-13, SeaweedFS 4.57, events of 200 bytes, `doc/ex
 one instance appended about 440,000 events a second with 4 batches in flight, a save waiting 18 ms (p50) for its
 batch; PostgreSQL committed about 36,500 single-row saves a second with 64 connections, at 1.2 ms each. The price is
 the answer time of a save; the gain is that PostgreSQL carries no append at all, and the log grows with the instances.
+
+Open point (maintainer's decision, cross-project handoff, 2026-12-25): this decision is written for the composer's
+aggregates, the application's and the gateway's own; whether it also holds for an application's own schema whose client
+library writes its event rows in the save's transaction is not decided yet.
 
 Considered alternatives:
 
@@ -2984,6 +2988,18 @@ gateway's `replication` module, on the storage port of ADR-155 (maintainer, 2026
   small data files, expiring snapshots, removing orphan files) keeps the logs small, run by a leader-only job; no
   maintenance of our own. The Iceberg tier comes after OS-1 (`keep-the-transaction-log-in-iceberg-format`) (maintainer, 2026-12-09, option B: "confirm b");
   in OS-1 the proprietary log keeps every batch.
+* **Compaction of an exclusive log, in OS-1** (GH-115, maintainer, 2026-12-25: "confirm all"): the leader rewrites the
+  transactions every database of an exclusive replicable virtual schema applied into per-log objects under
+  `logs/<log-id>/<first-position>`, each transaction with its position, its acceptance time, and a checksum chained to
+  the one before; an object closes at `sgc.gateway.log.compaction.max-object-size` (128 MB) or once its oldest
+  transaction is `sgc.gateway.log.compaction.max-age` (1 h) old. It writes an object with a conditional create, so a
+  second compactor finds the same object, and switches the log's index to it by an entry of the instance group with its
+  term, which a former leader's entry cannot follow. The index keeps one entry per object (first and last position,
+  key, last checksum), and only then is an intake batch released to `sgc.gateway.buffer.retention`; a reader reads the
+  per-log objects first, so a database restored from an old backup replays the log from its restored position. A lost
+  index is rebuilt from the per-log objects up to the last compacted position, which `W-SGC-185` names; a gap or a
+  broken chain refuses the rebuild with `E-SGC-184`, and a dropped declaration's objects carry an `ended` marker, so a
+  rebuild never brings its log back. A buffered schema's write log is not compacted.
 * **PostgreSQL adapters of both formats** read the entries and apply them to a PostgreSQL database, each with its
   processed position in the same transaction (ADR-118) and the checksum verified (ADR-80). They form the module
   `sgc-database-postgresql-transaction-logs`, part of the PostgreSQL provider's distribution and kept as a separate Maven module for now.
@@ -3006,7 +3022,7 @@ Covers:
 - `constr~horizontal-scalability~1`
 - `constr~database-neutral-core~1`
 
-Needs: itest
+Needs: impl, utest, itest
 
 ## Replication
 
@@ -3211,6 +3227,65 @@ Covers:
 - `thrt~a-preview-shows-more-than-the-write-would~1`
 
 Needs: impl, utest
+
+#### ADR-215: A write is refused only on grants read after it arrived, and the database decides every accepted write
+`dsn~refuse-only-on-grants-read-after-arrival~1`
+
+The grant snapshot of ADR-146 is a prediction of PostgreSQL's answer, and a prediction older than the write can refuse a
+write that PostgreSQL would allow: a client granted a privilege just before its write was refused with `E-SGC-122` in
+GH-115's acceptance runs. Three rules make a wrong refusal impossible and keep PostgreSQL the authority (maintainer,
+2026-12-27: "confirm"):
+
+* **Read after arrival:** a write is refused only on grants whose catalog read started after the write arrived. A
+  refused write never joins a read that started before it; it waits for the next read, which one coalesced read serves
+  for every write waiting, so the catalog load stays bounded by `snapshot-min-interval`; within that interval it waits
+  for the next read instead of being refused. A grant committed before the client sent its write is then always seen,
+  because PostgreSQL's read committed shows it to every read that starts later; the read goes to the reference's
+  primary, never a standby.
+* **The database decides every accepted write:** the snapshot only lets intake accept early. At apply, PostgreSQL's
+  own privilege functions decide each write for the client's role in the apply transaction, so the gateway still acts
+  for no one and sets no role (ADR-145); a write accepted on grants since revoked is a dead letter with PostgreSQL's
+  answer, and `snapshot-max-age` bounds how long that can happen.
+* **Snapshots in order:** every snapshot carries the time its read started, and the instance group keeps only the
+  newest per schema, so an older read never replaces a newer one on any instance.
+
+The log records each write's decision once with the read time of the grants it rests on; replay applies the recorded
+decision and never decides again, so two instances cannot diverge and an audit shows what a decision rested on.
+
+Considered and rejected: applying under the client's role with `SET ROLE`, which needs the apply login to be a
+member of every client role (ADR-145); deciding every write by a catalog read before it is answered, which costs one
+read per write; waiting out a fixed interval in the client, which hides the race instead of removing it.
+
+Status: proposed
+
+Covers:
+- `dsn~grant-snapshot-as-events~1`
+- `constr~gateway-acts-for-no-one~1`
+
+#### ADR-216: Each kind of replicable schema has one source of truth
+`dsn~one-source-of-truth-per-replicable-schema~1`
+
+A schema whose database and gateway log both claim to be the record has to reconcile them whenever one goes back, as
+a database restored from an old backup does. So each kind of replicable schema has exactly one record, and everything
+else is derived from it (maintainer, 2026-12-27: "confirm"):
+
+| | Captured replicable schema | Exclusive replicable virtual schema |
+|---|---|---|
+| The one record | the database | the gateway's transaction log |
+| The database's tables, event tables included | the record itself | a view derived from the log, holding its applied position in the same transaction as its rows |
+| The gateway's log | derived wholly from the database's WAL by logical decoding, keyed by its WAL position; asynchronous writes are only buffered and released once committed, and no buffered statement becomes a log entry | the record, kept in its per-log objects for the life of the schema |
+| A database restored from a backup | a new history, which the log records as a break; the log never pushes its later entries back | a view that went back, which replays from its stored position; nothing is reconciled |
+
+Considered and rejected: a gateway log of its own for a captured schema, which would be a second record beside the
+database's WAL; reconciling a restored database with the log, which needs a rule for which of two records wins.
+
+`replay-the-transaction-log-onto-a-new-database` proves the exclusive side by rebuilding a database from position 1,
+and `replicate-a-replicable-schema-to-a-subscriber-database` the captured side.
+
+Status: proposed
+
+Covers:
+- `constr~event-sourcing-integrity~1`
 
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`

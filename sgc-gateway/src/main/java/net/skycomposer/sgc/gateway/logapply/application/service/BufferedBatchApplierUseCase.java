@@ -201,8 +201,12 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
         if (!tally.fenced) {
             reportExclusive(exclusive, tally);
         }
+        final boolean checkedBefore = this.registrationsChecked;
         if (!tally.fenced && registrationCheckDue()) {
             endRegistrations(tally);
+            if (checkedBefore) {
+                forgetHeldPositions();
+            }
         }
         return new Run(tally.applied, tally.deadLetters, tally.conflicts, tally.fenced, tally.failed, tally.ended);
     }
@@ -344,6 +348,15 @@ public class BufferedBatchApplierUseCase implements AutoCloseable {
         this.registrationsChecked = true;
         this.lastRegistrationCheck = now;
         return true;
+    }
+
+    /**
+     * Lets the next run read each database's applied positions again, so a database restored from a backup, whose
+     * position went back, replays the log from there even when no new transaction arrives.
+     */
+    // [impl -> dsn~transaction-log-in-object-storage~1]
+    private void forgetHeldPositions() {
+        this.sessions.values().forEach(holding -> holding.positions().clear());
     }
 
     private static void failed(final String reference, final Exception failure, final Tally tally) {

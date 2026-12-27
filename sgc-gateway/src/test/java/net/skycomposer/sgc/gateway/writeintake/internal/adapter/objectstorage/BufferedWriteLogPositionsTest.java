@@ -327,16 +327,33 @@ class BufferedWriteLogPositionsTest {
         // the transactions of format 6: their count, then t-1's reference, schema, position, ID, no key, and role;
         // the producer sessions of format 7: their count; the acceptance times of format 8: the last, and their count;
         // the ended log identities of format 9: their count; the checksums and halts of format 10: their counts; and
-        // the reference's exclusions of format 11: their count
+        // the reference's exclusions of format 11: their count; the exclusive logs and compacted ranges of format 12:
+        // their counts
         final int transactions = Long.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + Integer.BYTES + "rewind-bank".length() + Integer.BYTES
                 + "transfers".length() + Long.BYTES + Integer.BYTES + "t-1".length() + 1 + 1 + Integer.BYTES
                 + "teller".length();
         final byte[] formatTwo = java.util.Arrays.copyOf(current,
-                current.length - transactions - Long.BYTES - 6 * Integer.BYTES);
+                current.length - transactions - Long.BYTES - 8 * Integer.BYTES);
         formatTwo[3] = 2;
         final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
         restored.restore(formatTwo);
         assertThat(restored.known("intake/gw-1/1/1")).isTrue();
+        restored.applied("rewind-bank", "transfers", 1, 0);
+        assertThat(restored.releasedUpTo(0)).containsExactly("intake/gw-1/1/1");
+    }
+
+    @Test
+    void readsASnapshotOfFormatElevenWithoutExclusiveLogsOrCompactedRanges() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, batch("intake/gw-1/1/1", logged("t-1", "transfers", null)));
+        final byte[] current = positions.snapshot();
+        // format 11 ends before the counts of the exclusive logs and the compacted ranges of format 12
+        final byte[] formatEleven = java.util.Arrays.copyOf(current, current.length - 2 * Integer.BYTES);
+        formatEleven[3] = 11;
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(formatEleven);
+        assertThat(restored.known("intake/gw-1/1/1")).isTrue();
+        assertThat(restored.exclusiveLogs()).isEmpty();
         restored.applied("rewind-bank", "transfers", 1, 0);
         assertThat(restored.releasedUpTo(0)).containsExactly("intake/gw-1/1/1");
     }

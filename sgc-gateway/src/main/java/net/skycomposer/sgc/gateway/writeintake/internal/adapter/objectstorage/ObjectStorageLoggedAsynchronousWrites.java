@@ -25,6 +25,7 @@ import net.skycomposer.sgc.storage.ObjectStorage;
  */
 @SecondaryAdapter
 final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousWrites {
+    private static final int CACHED_LOG_OBJECTS = 2;
     private static final System.Logger LOG = System.getLogger(ObjectStorageLoggedAsynchronousWrites.class.getName());
     private static final int CACHED_BATCHES = 8;
 
@@ -38,6 +39,15 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
         @Override
         protected boolean removeEldestEntry(final Map.Entry<String, IntakeBatch> eldest) {
             return size() > CACHED_BATCHES;
+        }
+    };
+    /** The last per-log objects read, few since one holds up to {@code sgc.gateway.log.compaction.max-object-size}. */
+    private final Map<String, TransactionLogObject> logObjects = new LinkedHashMap<>(4, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(final Map.Entry<String, TransactionLogObject> eldest) {
+            return size() > CACHED_LOG_OBJECTS;
         }
     };
 
@@ -140,10 +150,16 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
     private List<Logged> read(final String reference, final String schema, final long position, final int limit,
             final boolean fromStorage) {
         this.positions.halt(reference, schema).ifPresent(this::liftWhenRestored);
-        final List<Logged> logged = new ArrayList<>();
+        final List<Logged> logged = new ArrayList<>(compactedAfter(reference, schema, position, limit));
+        final long after = Math.max(position, this.positions.lastCompacted(reference, schema)
+                .map(BufferedWriteLogPositions.Compacted::last).orElse(0L));
+        final long reached = logged.isEmpty() ? position : logged.getLast().position();
+        if (logged.size() >= limit || reached < after) {
+            return logged;
+        }
         final Map<String, Optional<IntakeBatch>> read = new HashMap<>();
         for (final BufferedWriteLogPositions.Committed committed : this.positions.committedAfter(reference, schema,
-                position, limit)) {
+                after, limit - logged.size())) {
             final Optional<IntakeBatch> batch = read.computeIfAbsent(committed.objectKey(),
                     key -> fromStorage ? checked(reference, schema, key) : batch(reference, schema, key));
             if (batch.isEmpty()) {
@@ -158,6 +174,56 @@ final class ObjectStorageLoggedAsynchronousWrites implements LoggedAsynchronousW
                     transaction.deadline(), transaction.answered()));
         }
         return logged;
+    }
+
+    /**
+     * Reads the transactions after the position from the per-log objects of an exclusive log, in log order; it stops
+     * at a missing object or a broken chain, so no database applies past it.
+     */
+    // [impl -> dsn~transaction-log-in-object-storage~1]
+    private List<Logged> compactedAfter(final String reference, final String schema, final long position,
+            final int limit) {
+        final List<Logged> logged = new ArrayList<>();
+        for (final BufferedWriteLogPositions.Compacted range : this.positions.compactedAfter(reference, schema,
+                position)) {
+            final Optional<TransactionLogObject> object = logObject(range);
+            if (object.isEmpty()) {
+                return logged;
+            }
+            for (final TransactionLogObject.Entry entry : object.get().entries()) {
+                if (entry.position() > position) {
+                    if (logged.size() >= limit) {
+                        return logged;
+                    }
+                    final AsynchronousTransaction transaction = entry.logged().transaction();
+                    logged.add(new Logged(entry.position(), entry.logged().transactionId(),
+                            transaction.idempotencyKey(), transaction.searchPath(), transaction.writes().stream()
+                                    .map(write -> new LogApplier.Write(write.sql(), filled(write, entry.acceptedAt())))
+                                    .toList(),
+                            transaction.deadline(), transaction.answered()));
+                }
+            }
+        }
+        return logged;
+    }
+
+    /** @return the range's per-log object when it is there with the chain its index entry recorded */
+    private Optional<TransactionLogObject> logObject(final BufferedWriteLogPositions.Compacted range) {
+        final TransactionLogObject cached = this.logObjects.get(range.objectKey());
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        final Optional<TransactionLogObject> read = this.storage.read(range.objectKey())
+                .flatMap(content -> TransactionLogObject.read(range.objectKey(), content))
+                .filter(object -> object.first() == range.first() && object.last() == range.last()
+                        && object.checksum().equals(range.checksum()));
+        if (read.isEmpty()) {
+            LOG.log(System.Logger.Level.WARNING, () -> "The per-log object " + range.objectKey()
+                    + " is missing or changed in object storage; no database applies at or after its first position "
+                    + range.first() + ".");
+        }
+        read.ifPresent(object -> this.logObjects.put(range.objectKey(), object));
+        return read;
     }
 
     // [impl -> dsn~batched-apply-isolates-a-failing-transaction~1]

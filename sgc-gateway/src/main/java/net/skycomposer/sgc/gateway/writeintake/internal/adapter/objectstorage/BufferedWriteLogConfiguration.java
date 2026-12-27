@@ -128,6 +128,26 @@ class BufferedWriteLogConfiguration {
                 group::getIfAvailable, positions, retention, Clock.systemUTC(), registry);
     }
 
+    @Bean
+    TransactionLogCompaction transactionLogCompaction(final ObjectProvider<ObjectStorage> storage,
+            final ObjectProvider<InstanceGroupEntries> group, final BufferedWriteLogPositions positions,
+            @Value("${sgc.gateway.log.compaction.max-object-size:128MB}") final DataSize maxObjectSize,
+            @Value("${sgc.gateway.log.compaction.max-age:1h}") final Duration maxAge, final MeterRegistry registry,
+            @Value("${sgc.gateway.object-storage.prefix:}") final String prefix,
+            final WriteLogInstallation installation) {
+        return new TransactionLogCompaction(() -> claimed(storage.getIfAvailable(), prefix, installation),
+                group::getIfAvailable, positions,
+                new TransactionLogCompaction.Settings(maxObjectSize.toBytes(), maxAge), Clock.systemUTC(), registry);
+    }
+
+    @Bean(destroyMethod = "close")
+    LeaderJobRegistration transactionLogCompactionJob(final LeaderJobRegistrar registrar,
+            final TransactionLogCompaction compaction,
+            @Value("${sgc.gateway.log.compaction.interval:1m}") final Duration interval) {
+        return registrar.register(new LeaderJobSettings("transaction-log-compaction", interval,
+                interval.multipliedBy(3)), compaction::run);
+    }
+
     @Bean(destroyMethod = "close")
     LeaderJobRegistration writeLogRetentionJob(final LeaderJobRegistrar registrar, final WriteLogRetention retention,
             @Value("${sgc.gateway.buffer.cleanup-period:1h}") final Duration period) {

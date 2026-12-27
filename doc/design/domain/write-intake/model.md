@@ -283,6 +283,7 @@ checksum function and any refusal follow the strategy that a design decision sel
 | OutcomeReport | `net.skycomposer.sgc.gateway.writeintake.domain.OutcomeReport` | IMPLEMENTED | the answer to `SHOW GATEWAY OUTCOME`, its wait and refusals |
 | AsynchronousOutcomeReporterUseCase | `net.skycomposer.sgc.gateway.writeintake.application.service.AsynchronousOutcomeReporterUseCase` | IMPLEMENTED | `uc~write-intake.asynchronous-outcome-reporter~1` |
 | BufferedWriteLog | `net.skycomposer.sgc.gateway.writeintake.application.port.BufferedWriteLog` | IMPLEMENTED | the batches in object storage and their metadata in the instance group; the backlog follows |
+| TransactionLogCompaction | `net.skycomposer.sgc.gateway.writeintake.internal.adapter.objectstorage.TransactionLogCompaction` | IMPLEMENTED | the per-log objects of an exclusive log, the switch of its index, and its rebuild (ADR-156) |
 | AsynchronousWriteAcceptorUseCase | `net.skycomposer.sgc.gateway.writeintake.application.service.AsynchronousWriteAcceptorUseCase` | IMPLEMENTED | the registration check of a schema; the write log follows |
 
 ## Specifications and Requirements

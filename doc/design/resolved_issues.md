@@ -591,3 +591,58 @@ The maintainer confirmed every finding ("confirm all"):
 * **Considered and not pursued:** Kubernetes, Helm, and network-policy practices (no Kubernetes installation here);
   refusing bulk loads with drifted columns (the gateway passes SQL through, and PostgreSQL decides); a declaration of
   projection rules (beyond OS-1); the client-side ingestion lessons (they hold for the clients).
+
+## Decided: the gap review of GH-115 (2026-12-25)
+
+* **Kept log:** an exclusive schema's intake batch is released only once every database applied it and every exclusive
+  log in it is compacted, so a database added after the retention replays from the first position
+  (`compact-the-transaction-log-into-day-objects`, maintainer: "confirm all").
+* **Per-log objects:** under `logs/<log-id>/<first-position>` (ADR-156), closed at a maximum size (128 MB) or age (1 h),
+  instead of calendar days.
+* **Index:** one instance-group entry per per-log object, snapshot format 12; a checksum chained per entry; a rebuild
+  up to the last compacted position, refused at a gap or a broken chain.
+* **Several instances:** leader-only, conditional create, a same-content check of a second compactor, and a term-fenced
+  switch; readers before the switch keep the intake objects until the existing retention.
+* **Scope:** only exclusive logs in OS-1; buffered write logs keep their removal after apply.
+
+## Decided: the design handoff on event handlers of the client library (2026-12-25)
+
+Maintainer, 2026-12-25: "confirm all, 060 in OS-1".
+
+* A client reads a replicable schema's transaction log from a position, authorized by the database's grants:
+  `read-a-replicable-schemas-transaction-log-from-a-position` (OS-1).
+* The processed mark deduplicates a handler's effects; idempotency keys cover only a resend in flight:
+  `apply-every-event-once-per-handler`.
+* The segment claims and the group bookkeeping belong to the client library once `sgc-client` retires:
+  `group-event-handlers-into-consumer-groups`.
+* Whether ADR-204 holds for an application's own schema with event rows written in the save's transaction is an open
+  point of ADR-204, for the maintainer to decide.
+* Considered and not pursued: a configurable idempotency retention, by time with a count cap, kept in the
+  configuration tables (maintainer, 2026-12-25: "no"); the gateway keeps the last 100 000 keys, and a handler's
+  processed mark deduplicates for good. Backlog number 061 stays unused.
+
+## Decided: the second design handoff on event handlers of the client library (2026-12-25)
+
+Maintainer, 2026-12-25: "confirm all".
+
+* The log reader is the gateway command `READ GATEWAY LOG` on PostgreSQL's protocol, with a wait for the next entry,
+  only decided entries with their outcome and `retried_as`, the log's identity and earliest position, and a log line
+  per read: `read-a-replicable-schemas-transaction-log-from-a-position`.
+* The rows each applied statement changed are recorded for readers: `record-the-rows-each-applied-statement-changed`
+  (after OS-1).
+* An intermittent `E-SGC-122` refusal of a write right after its grant, seen under load in GH-115's acceptance runs:
+  `decide-a-write-right-after-its-grant-from-the-new-grant` (OS-1, maintainer, 2026-12-25: "confirm all").
+* What logical decoding leaves out, schema changes and the WAL a replication slot holds, is researched by
+  `replicate-a-replicable-schema-to-a-subscriber-database` (maintainer, 2026-12-27).
+* One source of truth per kind of replicable schema: for an exclusive replicable virtual schema the gateway's log, with
+  every database a derived view (`replay-the-transaction-log-onto-a-new-database`); for a captured replicable schema
+  the database, with writes only buffered and the log derived wholly from its WAL
+  (`replicate-a-replicable-schema-to-a-subscriber-database`) (maintainer, 2026-12-27).
+* The third design handoff of the client library (2026-12-27, maintainer: "confirm all"): every name joined into SQL is
+  quoted and checked in the build, and configured names are checked at start
+  (`check-in-the-build-that-every-name-joined-into-sql-is-quoted`); the instance and intake batch of the apply history
+  stay for the gateway's own operations (`view-the-log-status-and-apply-history`); a provider of another interface
+  version is refused at start (`replicate-a-replicable-schema-to-a-subscriber-database`). Not pursued: a check of Code
+  Mapping tables (`DomainModelSynchronizationArchitectureTest` already compares them), migrations naming their
+  database (the gateway's generated migrations retire with `sgc-composer`).
+
