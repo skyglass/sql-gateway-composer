@@ -314,6 +314,11 @@ public class StatementRouterUseCaseAcceptanceTest {
                                 new RecordingLog(new ArrayList<>()))), this.providers));
     }
 
+    /** @return the teller's session of sgc-jdbc, once the teller logged in */
+    public Connection tellerConnection() {
+        return this.connection;
+    }
+
     private void logIn(final boolean token, final String options) throws SQLException {
         this.providers = new RecordingProviders(this.application.getBean(DatabaseProviderLoader.class));
         final Properties login = new Properties();

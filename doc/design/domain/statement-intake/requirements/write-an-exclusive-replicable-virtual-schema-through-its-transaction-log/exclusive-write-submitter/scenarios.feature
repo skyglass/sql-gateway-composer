@@ -17,6 +17,16 @@ Feature: exclusive-write-submitter
     And the schema's transaction log holds the write as one transaction with its pinned values
     And "rewind-bank" and "rewind-bank-copy" hold the same row, with the same id and booked_at
 
+  @id:scn~statement-intake.exclusive-write-submitter-writes-a-transfer-sent-through-sgc-jdbc~1
+  # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
+  # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
+  Scenario: Write Anna's transfer sent through sgc-jdbc, with the same row on every database
+    Given the teller is logged in to the gateway through sgc-jdbc with a password
+    When the teller sends Anna's transfer of 50 through sgc-jdbc
+    Then the teller is answered with 1 changed row after "rewind-bank" applied the transfer
+    And "rewind-bank" and "rewind-bank-copy" hold the same row, with the same id and booked_at
+
   @id:scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
