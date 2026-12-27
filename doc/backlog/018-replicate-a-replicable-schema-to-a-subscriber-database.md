@@ -25,11 +25,21 @@ Journal every committed transaction of a captured replicable schema on the refer
   structure with the log's, and a deviation turns that schema's readiness down. A failure of one schema stops only that
   schema; every other schema goes on.
 * **Phase 2 of the build order** (maintainer, 2026-12-09): no dependency on `deliver-events-to-their-channels`, which come with event sourcing in phase 3; the subscriber applies the transaction log directly, without channels; its declaration and applied position live in plain SQL tables until phase 3.
+* **One source of truth: the database (maintainer, 2026-12-27):** for a captured replicable schema PostgreSQL is the only
+  record, and the gateway keeps no transaction log of its own for it. Asynchronous writes to the schema are only
+  buffered: the buffer holds a statement until the reference committed it and then releases it, and no buffered
+  statement becomes a log entry. The schema's transaction log is derived wholly from PostgreSQL's WAL by logical
+  decoding, keyed by its WAL position, so it records only what the reference committed. A reference restored from a
+  backup is a new history that the log records as a break, never one the log pushes its later entries back into.
 * **To research (maintainer, 2026-12-27):**
   * **Schema changes:** logical decoding (`pgoutput`) carries no DDL, so a schema change on the reference reaches no
     subscriber through the slot. Find how the capture learns of it: an event trigger on `ddl_command_end` that writes
     the statement into a table of the publication, a comparison of the reference's structure before each transaction,
     or DDL only through the gateway; and what happens to rows decoded with the old structure.
+  * **Buffered writes lost by a restore:** a buffered write the reference committed after its last backup is released
+    from the buffer, so restoring the reference loses it although the client was told it was durable. Find what the
+    client is told then: the log's break names the positions lost, and whether the buffer keeps released statements
+    for the backup interval.
   * **WAL held by the slot:** while the capture or a subscriber is down, the replication slot holds the reference's WAL
     on the primary until its disk fills. Find the limit (`max_slot_wal_keep_size`), the alarm before it (the slot's
     `wal_status` and retained bytes in `pg_replication_slots`), and what the gateway does once PostgreSQL invalidates
@@ -65,6 +75,9 @@ Journal every committed transaction of a captured replicable schema on the refer
   error code, and a lost capture is reported and needs a new baseline (ADR-212, ADR-213).
 
 ## Tasks
+
+- [ ] Prove that a buffered write of a captured replicable schema becomes a log entry only from the reference's decoded
+  commit, never from the buffer.
 
 - [ ] Run the applier's DDL with a `lock_timeout` and retry it, so that an open client result never stops the log (ADR-187).
 - [ ] Start the shared PostgreSQL container with `-c wal_level=logical`, which needs a restart and so cannot be set by

@@ -634,4 +634,8 @@ Maintainer, 2026-12-25: "confirm all".
   `decide-a-write-right-after-its-grant-from-the-new-grant` (OS-1, maintainer, 2026-12-25: "confirm all").
 * What logical decoding leaves out, schema changes and the WAL a replication slot holds, is researched by
   `replicate-a-replicable-schema-to-a-subscriber-database` (maintainer, 2026-12-27).
+* One source of truth per kind of replicable schema: for an exclusive replicable virtual schema the gateway's log, with
+  every database a derived view (`replay-the-transaction-log-onto-a-new-database`); for a captured replicable schema
+  the database, with writes only buffered and the log derived wholly from its WAL
+  (`replicate-a-replicable-schema-to-a-subscriber-database`) (maintainer, 2026-12-27).
 
