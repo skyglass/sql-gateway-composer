@@ -342,6 +342,22 @@ class BufferedWriteLogPositionsTest {
         assertThat(restored.releasedUpTo(0)).containsExactly("intake/gw-1/1/1");
     }
 
+    @Test
+    void readsASnapshotOfFormatElevenWithoutExclusiveLogsOrCompactedRanges() {
+        final BufferedWriteLogPositions positions = new BufferedWriteLogPositions();
+        positions.apply(1, batch("intake/gw-1/1/1", logged("t-1", "transfers", null)));
+        final byte[] current = positions.snapshot();
+        // format 11 ends before the counts of the exclusive logs and the compacted ranges of format 12
+        final byte[] formatEleven = java.util.Arrays.copyOf(current, current.length - 2 * Integer.BYTES);
+        formatEleven[3] = 11;
+        final BufferedWriteLogPositions restored = new BufferedWriteLogPositions();
+        restored.restore(formatEleven);
+        assertThat(restored.known("intake/gw-1/1/1")).isTrue();
+        assertThat(restored.exclusiveLogs()).isEmpty();
+        restored.applied("rewind-bank", "transfers", 1, 0);
+        assertThat(restored.releasedUpTo(0)).containsExactly("intake/gw-1/1/1");
+    }
+
     // [utest -> dsn~buffered-asynchronous-writes~1]
     @Test
     void aRedeliveredAppliedPositionOrRemovalChangesNothing() {

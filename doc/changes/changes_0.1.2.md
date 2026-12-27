@@ -101,6 +101,7 @@
 * GH-108: Commit Writes to the Transaction Log and Apply Them to PostgreSQL
 * GH-111: Batch the Apply of the Transaction Log and Isolate a Failing Transaction
 * GH-113: Keep a Dead-Letter Log of the Transaction Log's Apply
+* GH-115: Compact the Transaction Log into Day Objects
 
 ## Bug Fixes
 

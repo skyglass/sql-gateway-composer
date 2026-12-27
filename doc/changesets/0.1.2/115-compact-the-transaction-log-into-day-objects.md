@@ -1,4 +1,4 @@
-# Compact the Transaction Log into Day Objects
+# GH-115 Compact the Transaction Log into Day Objects
 
 **Milestone:** OS-1
 
@@ -77,8 +77,25 @@ A day of Rewind Bank's transfers is compacted into one object, and a new subscri
 - [x] Replace the per-transaction index entries by one per object, with snapshot format 12.
 - [x] Rebuild a lost index from the per-log objects.
 - [x] Write `TransactionLogCompactionIT` with two instances.
-- [ ] Run the product discovery review before committing a visible change.
-- [ ] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+- [x] Run the product discovery review before committing a visible change.
+- [x] Run `scripts/local-ci.sh --affected`, and Sonar in the final pre-merge check; record the acceptance evidence.
+
+## Acceptance Evidence
+
+| Acceptance criterion | Evidence | Result |
+|---|---|---|
+| The committed entries of an exclusive log become per-log objects under `logs/`, closed at the size or the age, in position order with a chained checksum; a reader that started before the switch reads every entry | `TransactionLogCompactionIT.twoCompactorsAndAFormerLeaderLeaveOneChainedLogThatEveryPeerReadsTheSame` (three Raft peers, 8.5 s); `TransactionLogCompactionTest.readsTheSameTransactionsWithTheSameAcceptanceTimesBeforeAndAfterTheCompaction`, `readsOnFromTheBatchesAfterTheLastCompactedPosition`, `stopsTheReadAtAChangedPerLogObject` | Verified |
+| A database of Rewind Bank's `bank` restored from a backup older than the retention replays the log from its restored position and holds the same rows as the reference | `scn~replication.subscriber-applier-catches-up-a-database-restored-from-an-old-backup~1` in `GatewayCucumberIT` (268 of 268 in the targeted recheck); `BufferedBatchApplierUseCaseTest.readsThePositionAgainAtEachRegistrationCheckSoARestoredDatabaseReplaysFromItsRestoredPosition` | Verified |
+| An intake batch is removed only once every database applied it and every exclusive log in it is compacted; a buffered write log's batches are removed after apply as before | `TransactionLogCompactionTest.keepsAnExclusiveLogInPerLogObjectsAfterTheRetentionRemovedItsBatches`; `BufferedWriteLogPositionsTest.releasesABatchOnceEveryOneOfItsTransactionsIsAppliedAndKeepsTheReleasedInItsSnapshot` | Verified |
+| The instance group keeps one index entry per per-log object, also across a snapshot restore, and reads a format-11 snapshot | `TransactionLogCompactionTest.keepsAnExclusiveLogInPerLogObjectsAfterTheRetentionRemovedItsBatches` (snapshot round trip); `BufferedWriteLogPositionsTest.readsASnapshotOfFormatElevenWithoutExclusiveLogsOrCompactedRanges` | Verified |
+| A lost index is rebuilt from the per-log objects up to the last compacted position, which it names; a gap or a broken chain refuses the rebuild with an error code and its mitigation | `TransactionLogCompactionTest.rebuildsALostIndexFromThePerLogObjectsUpToTheLastCompactedPosition` (`W-SGC-185`), `refusesTheRebuildOfALogWithAGapAChangedObjectOrNewTransactionsFirst` (`E-SGC-184`), `neverRebuildsTheLogOfADroppedSchema`; `ErrorCatalogTest` | Verified |
+| Two instances at once: only the leader compacts, a second compactor of the same range finds the same object, and a former leader's switch is refused | `TransactionLogCompactionIT.twoCompactorsAndAFormerLeaderLeaveOneChainedLogThatEveryPeerReadsTheSame` | Verified |
+| The user guide documents the compaction settings and how a database restored from an old backup catches up | `doc/user-guide/README.md`: the three `sgc.gateway.log.compaction.*` rows and the paragraph on a restored database and the rebuild codes; the doc and trace check passed | Verified |
+
+Checks: the scoped check `scripts/local-ci.sh --affected` failed once on a port race and a race in the restore glue (both fixed); the
+targeted recheck then passed (1,036 unit tests, 268 of 268 Cucumber scenarios), with unit coverage of the 6 changed classes
+at 91.7% (gate 90%), Grype without findings, and Sonar with 0 issues and 0 hotspots after one round of fixes. An
+intermittent `E-SGC-122` refusal under load, seen also on GH-113's code, went to `decide-a-write-right-after-its-grant-from-the-new-grant` (ADR-215).
 
 ## Trace Targets
 
