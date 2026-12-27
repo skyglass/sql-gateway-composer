@@ -630,4 +630,6 @@ Maintainer, 2026-12-25: "confirm all".
   per read: `read-a-replicable-schemas-transaction-log-from-a-position`.
 * The rows each applied statement changed are recorded for readers: `record-the-rows-each-applied-statement-changed`
   (after OS-1).
+* An intermittent `E-SGC-122` refusal of a write right after its grant, seen under load in GH-115's acceptance runs:
+  `decide-a-write-right-after-its-grant-from-the-new-grant` (OS-1, maintainer, 2026-12-25: "confirm all").
 
