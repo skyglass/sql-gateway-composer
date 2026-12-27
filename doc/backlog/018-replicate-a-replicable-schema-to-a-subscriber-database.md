@@ -74,6 +74,10 @@ Journal every committed transaction of a captured replicable schema on the refer
   starts only when the provider's `CaptureReadiness` reports no problem; each problem turns its readiness down with its
   error code, and a lost capture is reported and needs a new baseline (ADR-212, ADR-213).
 
+* Every database provider names the version of the provider interface it was compiled against, and the gateway refuses
+  at start a provider of another version with an error code naming both versions, instead of failing later on a
+  missing method (maintainer, 2026-12-27: "confirm all").
+
 ## Tasks
 
 - [ ] Prove that a buffered write of a captured replicable schema becomes a log entry only from the reference's decoded

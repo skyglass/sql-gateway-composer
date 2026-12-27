@@ -638,4 +638,11 @@ Maintainer, 2026-12-25: "confirm all".
   every database a derived view (`replay-the-transaction-log-onto-a-new-database`); for a captured replicable schema
   the database, with writes only buffered and the log derived wholly from its WAL
   (`replicate-a-replicable-schema-to-a-subscriber-database`) (maintainer, 2026-12-27).
+* The third design handoff of the client library (2026-12-27, maintainer: "confirm all"): every name joined into SQL is
+  quoted and checked in the build, and configured names are checked at start
+  (`check-in-the-build-that-every-name-joined-into-sql-is-quoted`); the instance and intake batch of the apply history
+  stay for the gateway's own operations (`view-the-log-status-and-apply-history`); a provider of another interface
+  version is refused at start (`replicate-a-replicable-schema-to-a-subscriber-database`). Not pursued: a check of Code
+  Mapping tables (`DomainModelSynchronizationArchitectureTest` already compares them), migrations naming their
+  database (the gateway's generated migrations retire with `sgc-composer`).
 
