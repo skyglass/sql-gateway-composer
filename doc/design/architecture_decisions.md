@@ -2192,7 +2192,7 @@ Status: draft
 Covers:
 - `constr~gateway-acts-for-no-one~1`
 
-Needs: impl, utest, itest
+Needs: dsn, impl, utest, itest
 
 #### ADR-147: The access model owns client identities, the gateway owns statement policies
 `dsn~gateway-owned-statement-policies~1`
@@ -3227,6 +3227,40 @@ Covers:
 - `thrt~a-preview-shows-more-than-the-write-would~1`
 
 Needs: impl, utest
+
+#### ADR-215: A write is refused only on grants read after it arrived, and the database decides every accepted write
+`dsn~refuse-only-on-grants-read-after-arrival~1`
+
+The grant snapshot of ADR-146 is a prediction of PostgreSQL's answer, and a prediction older than the write can refuse a
+write that PostgreSQL would allow: a client granted a privilege just before its write was refused with `E-SGC-122` in
+GH-115's acceptance runs. Three rules make a wrong refusal impossible and keep PostgreSQL the authority (maintainer,
+2026-12-27: "confirm"):
+
+* **Read after arrival:** a write is refused only on grants whose catalog read started after the write arrived. A
+  refused write never joins a read that started before it; it waits for the next read, which one coalesced read serves
+  for every write waiting, so the catalog load stays bounded by `snapshot-min-interval`; within that interval it waits
+  for the next read instead of being refused. A grant committed before the client sent its write is then always seen,
+  because PostgreSQL's read committed shows it to every read that starts later; the read goes to the reference's
+  primary, never a standby.
+* **The database decides every accepted write:** the snapshot only lets intake accept early. At apply, PostgreSQL's
+  own privilege functions decide each write for the client's role in the apply transaction, so the gateway still acts
+  for no one and sets no role (ADR-145); a write accepted on grants since revoked is a dead letter with PostgreSQL's
+  answer, and `snapshot-max-age` bounds how long that can happen.
+* **Snapshots in order:** every snapshot carries the time its read started, and the instance group keeps only the
+  newest per schema, so an older read never replaces a newer one on any instance.
+
+The log records each write's decision once with the read time of the grants it rests on; replay applies the recorded
+decision and never decides again, so two instances cannot diverge and an audit shows what a decision rested on.
+
+Considered and rejected: applying under the client's role with `SET ROLE`, which needs the apply login to be a
+member of every client role (ADR-145); deciding every write by a catalog read before it is answered, which costs one
+read per write; waiting out a fixed interval in the client, which hides the race instead of removing it.
+
+Status: proposed
+
+Covers:
+- `dsn~grant-snapshot-as-events~1`
+- `constr~gateway-acts-for-no-one~1`
 
 #### ADR-137: The gateway reads its secrets from Vault through secret references
 `dsn~secrets-from-vault~1`

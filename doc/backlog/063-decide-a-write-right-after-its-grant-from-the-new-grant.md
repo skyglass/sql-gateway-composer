@@ -10,17 +10,16 @@ with `E-SGC-122` by an older state, also under load and with several instances (
 
 ## Design (proposed, to be confirmed with the maintainer)
 
+* **The rules (ADR-215, `dsn~refuse-only-on-grants-read-after-arrival~1`, maintainer, 2026-12-27: "confirm"):** a
+  write is refused only on grants read after it arrived; PostgreSQL's own privilege functions decide every accepted
+  write at apply, for the client's role in the apply transaction; and the instance group keeps only the newest
+  snapshot per schema.
 * **What was seen:** in three of five full acceptance runs of GH-115 under load, and once in GH-113, one scenario of
-  `buffered-batch-applier` was refused with `E-SGC-122` ("lacks USAGE on schema transfers", "lacks INSERT on
-  transfers.transfer") right after its Background recreated the teller's grants, each run in another scenario; waiting
-  twice `sgc.gateway.authorization.snapshot-min-interval` before the write did not help.
-* **What to find out first:**
-  * whether the catalog read of a refused write can see an older state of the grants;
-  * whether a leader's grant snapshot read before the grant, recorded after a fresh read, overrides the fresh read;
-  * whether a refused write within `snapshot-min-interval` after the last read should wait for the next read instead
-    of being refused.
-* **The fix follows the cause:** a snapshot is never replaced by one read earlier (ordered by its read time), and a
-  refused write is decided from a read that started after the write arrived.
+  `buffered-batch-applier` was refused with `E-SGC-122` right after its Background recreated the teller's grants.
+* **Where the current code predicts from before the write:** a refused write joins a read already running
+  (`GrantSnapshotRefresherUseCase.decideAgain`); within `snapshot-min-interval` the snapshot's refusal stands
+  (`FreshGrantReads.mayRead`); and `recordGrants` does not compare read times, so an older read, or the leader's
+  refresh, can replace a newer snapshot. Which of the three caused the refusal is found first, in a focused test.
 
 ## Scope
 
@@ -39,15 +38,19 @@ with `E-SGC-122` by an older state, also under load and with several instances (
 
 * A scenario grants the privilege and sends the write at once, a hundred times under load, and none is refused.
 * An integration test with two instances shows that an older snapshot never replaces a newer one on either instance.
-* The cause is recorded in `doc/design/postgresql_database_issues.md` when it lies in PostgreSQL's catalog reads.
+* A scenario revokes the privilege and sends the write within `snapshot-max-age`: the write is accepted, and its
+  apply ends in a dead letter with PostgreSQL's refusal, its rows unchanged.
+* ADR-215 is promoted to `draft` with its evidence.
 
 ## Trace Targets
 
-* `dom~fresh-grant-reads~1` and `dsn~grant-snapshot-as-events~1`, with the scenario of the refused write right
-  after its grant.
+* `dsn~refuse-only-on-grants-read-after-arrival~1` (ADR-215), `dom~fresh-grant-reads~1`, and
+  `dsn~grant-snapshot-as-events~1`, with the scenarios of the write right after its grant and right after its revoke.
 
 ## Tasks
 
-- [ ] Reproduce the refusal in a focused test, and find which of the three causes it is.
-- [ ] Write the scenario, `@pending`, then the fix; red first.
-- [ ] Prove two instances in an integration test.
+- [ ] Reproduce the refusal in a focused test, and find which of the three places caused it.
+- [ ] Write the scenarios, `@pending`, then the fix; red first.
+- [ ] Decide each accepted write at apply by PostgreSQL's privilege functions for the client's role.
+- [ ] Keep only the newest snapshot per schema, and prove two instances in an integration test.
+- [ ] Promote ADR-215 with its evidence.
