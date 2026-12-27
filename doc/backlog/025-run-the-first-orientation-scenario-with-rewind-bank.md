@@ -21,7 +21,6 @@ Run the whole OS-1 story of Rewind Bank, grown slice by slice since `prove-rewin
 * `park-events-that-a-correction-cannot-replay`
 * `schedule-durable-deadlines`
 * `coordinate-client-actors-through-the-gateway`
-* `order-client-transactions-in-partitions-of-their-aggregate-roots`
 * `keep-every-bounded-context-ready-to-run-as-its-own-service`
 * `publish-the-event-api-of-each-context`
 * `describe-every-context-as-a-data-product-in-a-catalog`

@@ -640,9 +640,16 @@ Maintainer, 2026-12-25: "confirm all".
   (`replicate-a-replicable-schema-to-a-subscriber-database`) (maintainer, 2026-12-27).
 * The third design handoff of the client library (2026-12-27, maintainer: "confirm all"): every name joined into SQL is
   quoted and checked in the build, and configured names are checked at start
-  (`check-in-the-build-that-every-name-joined-into-sql-is-quoted`); the instance and intake batch of the apply history
+  (`quote-every-name-the-gateway-writes-into-its-own-sql`, which already held both, so the planned 064 was removed and its number stays unused); the instance and intake batch of the apply history
   stay for the gateway's own operations (`view-the-log-status-and-apply-history`); a provider of another interface
   version is refused at start (`replicate-a-replicable-schema-to-a-subscriber-database`). Not pursued: a check of Code
   Mapping tables (`DomainModelSynchronizationArchitectureTest` already compares them), migrations naming their
   database (the gateway's generated migrations retire with `sgc-composer`).
+* The review of OS-1's scope (maintainer, 2026-12-27: "confirm your suggestions"): partitions of the log, the
+  acknowledgement order across partitions, partition columns, encryption at rest by the gateway, actors for the
+  gateway's lifecycles, the repair of differences, and the self-hosted configuration log move to OS-2 by timing, since
+  the demos need one ordered log per schema; the Tidal Market and Encore Supply demos move to OS-2, and the upgrade of
+  a deployed model runs on Rewind Bank alone in OS-1; secret rotation, bound tokens, the administrator roles, token
+  logins of the gateway's own users, the operator web UI, time-series schemas, and long-running operations move to
+  OS-2 as hardening beyond the prototype. The OS-1 orientation scenario no longer waits for partitions.
 

@@ -1,6 +1,6 @@
 # Run Tidal Market, a Second Demo Whose Prices Follow Demand
 
-**Milestone:** OS-1
+**Milestone:** OS-2 (moved from OS-1: OS-1 is proven by Rewind Bank alone; maintainer, 2026-12-27: "confirm your suggestions")
 
 ## Goal
 

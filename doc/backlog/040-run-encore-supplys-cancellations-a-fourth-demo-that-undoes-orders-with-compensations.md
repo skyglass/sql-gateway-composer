@@ -1,6 +1,6 @@
 # Run Encore Supply's Cancellations, a Fourth Demo That Undoes Orders with Compensations
 
-**Milestone:** OS-1
+**Milestone:** OS-2 (moved from OS-1: OS-1 is proven by Rewind Bank alone; maintainer, 2026-12-27: "confirm your suggestions")
 
 ## Goal
 
