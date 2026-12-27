@@ -7,6 +7,10 @@
 The Rewind Bank demo of `route-reads-and-run-the-exclusive-replicable-virtual-schema-demo` becomes a presentation and a
 video with a generated voiceover, and runs on AWS with Amazon S3 by the maintainer's own run (maintainer, 2026-12-27: "confirm all").
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **Own the story, then let AI make the pictures (maintainer, 2026-12-17):** the slides come from the demo script with

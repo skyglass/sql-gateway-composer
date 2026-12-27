@@ -13,6 +13,10 @@ Source (maintainer, 2026-12-08): a dynamic-pricing workshop application built fr
 stream processor, a machine-learning model, and a web UI, reduced to what shows the product. Its banking services are
 left out, because Rewind Bank already shows transfers and their compensation.
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **The story** (`doc/demo/tidal-market/`, built as `doc/demo/rewind-bank/` was, with an event-storming timeline,

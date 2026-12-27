@@ -13,6 +13,10 @@ partners share some data with each other, and nobody else sees it (maintainer, 2
 > shelf, but only its partner kitchens can see that shelf and take from it. When a partnership ends, the shelf closes
 > for that partner; what was already taken stays recorded.
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **The metaphor, one term each** (the demo's glossary maps it onto the product's terms):

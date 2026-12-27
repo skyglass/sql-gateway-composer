@@ -11,6 +11,10 @@ in reverse order, once, as events that a replay never sends again and a travel b
 2026-12-09). Rewind Bank keeps its simple undo of a failed transfer as a rule of `Transfer`; this demo is where failure
 handling belongs to the business process.
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **Terms** (the composition glossary): business process, not saga; compensatable step, not compensatable transaction;

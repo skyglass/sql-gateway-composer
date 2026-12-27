@@ -14,6 +14,10 @@ client belongs to it by its role's membership, and the database decides every wr
 > the meat shelf. A kitchen in the bakers' guild may put flour on the shelf and hears of every new sack; a kitchen
 > outside it can neither stock the shelf nor listen to it. A kitchen may belong to several guilds.
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **The metaphor, one term each** (the demo's glossary maps it onto the product's terms):
