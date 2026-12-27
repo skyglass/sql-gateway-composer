@@ -89,14 +89,15 @@ public final class NeutralSession implements AutoCloseable {
         }
     }
 
+    /** The SQLSTATE of a read that no database of its schema can answer yet (E-SGC-187). */
+    private static final String NOT_CAUGHT_UP = "55000";
+
     /**
      * The routing of a session's reads of exclusive replicable virtual schemas (ADR-84).
      *
      * @param router routes each read
      * @param opener opens a session of the client's own login on a subscriber
      */
-    /** The SQLSTATE of a read that no database of its schema can answer yet (E-SGC-187). */
-    private static final String NOT_CAUGHT_UP = "55000";
 
     record Reads(ReadRouter router, Opener opener) {
     }

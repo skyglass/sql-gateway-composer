@@ -65,7 +65,7 @@ public class StatementRouterUseCase implements ReadRouter {
      * @param defaultReference the reference of a schema without a configuration
      * @param wait             how long a read waits for a database at its position
      */
-    StatementRouterUseCase(final StatementGrammar grammar, final SchemaConfigurations configurations,
+    public StatementRouterUseCase(final StatementGrammar grammar, final SchemaConfigurations configurations,
             final ExclusiveSchemaDatabases databases, final ReadPositions positions,
             @Value("${sgc.gateway.default-reference}") final String defaultReference,
             @Value("${sgc.gateway.intake.read-position-wait:5s}") final Duration wait) {

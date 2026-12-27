@@ -2591,8 +2591,9 @@ Status: draft
 
 Covers:
 - `constr~horizontal-scalability~1`
+- `thrt~gateway-acts-with-rights-of-its-own~1`
 
-Needs: impl, utest
+Needs: impl, utest, itest
 
 #### ADR-85: Connections are pooled per login identity and reused between transactions
 `dsn~connections-pooled-per-identity~1`

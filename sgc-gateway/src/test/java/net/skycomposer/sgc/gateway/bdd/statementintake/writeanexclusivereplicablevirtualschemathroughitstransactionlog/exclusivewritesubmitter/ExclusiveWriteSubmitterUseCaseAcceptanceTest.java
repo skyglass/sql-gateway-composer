@@ -230,10 +230,12 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
 
     /** @return the position both databases applied, once the subscriber applied what the reference did */
     public static long awaitBothApplied() throws SQLException {
-        final long position = appliedPosition(REFERENCE);
-        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
-                assertThat(appliedPosition(SUBSCRIBER)).isEqualTo(position));
-        return position;
+        final long[] position = new long[1];
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            position[0] = appliedPosition(REFERENCE);
+            assertThat(appliedPosition(SUBSCRIBER)).isEqualTo(position[0]);
+        });
+        return position[0];
     }
 
     /**

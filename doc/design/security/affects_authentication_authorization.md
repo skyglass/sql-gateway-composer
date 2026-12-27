@@ -7,7 +7,7 @@ Yes. The gateway forwards each client's own login to PostgreSQL (ADR-58): a SCRA
 ### The Gateway Acts With Rights of Its Own
 `thrt~gateway-acts-with-rights-of-its-own~1`
 
-A gateway that logs in with a role of its own, or switches to a client's role, would let a compromised instance read or write any client's data. Threat model: row T1.
+A gateway that logs in with a role of its own, or switches to a client's role, would let a compromised instance read or write any client's data. Threat model: row T1. A read the gateway routes to a subscriber (ADR-84) runs there with the client's own login, the token or the password it holds for the `sgc-jdbc` session, in a read-only session, so the subscriber's grants decide it; a subscriber that refuses only sends the read to the next database, with `W-SGC-186`. The apply login only reads the applied positions.
 
 Status: proposed
 
@@ -92,7 +92,7 @@ Needs: dsn
 
 | Threat | Decisions |
 |---|---|
-| `thrt~gateway-acts-with-rights-of-its-own~1` | ADR-58 `dsn~forwarded-client-login~1`, ADR-145 `dsn~postgresql-authorizes-keycloak-admits~1`, ADR-146 `dsn~grant-snapshot-as-events~1` |
+| `thrt~gateway-acts-with-rights-of-its-own~1` | ADR-58 `dsn~forwarded-client-login~1`, ADR-145 `dsn~postgresql-authorizes-keycloak-admits~1`, ADR-146 `dsn~grant-snapshot-as-events~1`, ADR-84 `dsn~read-write-routing~1` |
 | `thrt~a-token-issued-for-another-purpose-logs-in~1` | ADR-164 `dsn~database-only-scope-for-token-logins~1` |
 | `thrt~a-token-session-outlives-its-token~1` | ADR-169 `dsn~gateway-ends-token-sessions~1` |
 | `thrt~a-login-refusal-reveals-accounts~1` | ADR-145 `dsn~postgresql-authorizes-keycloak-admits~1` |

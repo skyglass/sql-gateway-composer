@@ -149,6 +149,34 @@ class NeutralMessagesTest {
         assertThat(NeutralMessages.readOnly(NeutralMessages.request("{\"command\":\"x\"}"))).isEmpty();
     }
 
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void namesTheReadBoundaryOfARoutedReadInBothEncodings() {
+        final NeutralResult.ResultSet rows = new NeutralResult.ResultSet(0, List.of(new ResultColumn("count", "BIGINT",
+                "int8", 19, 0, false)), List.of(List.of(3L)), false).bounded(7);
+
+        assertThat(NeutralMessages.ok(NeutralMessages.result(rows))).contains("\"readBoundary\":7");
+        assertThat(NeutralMessages.okResult(rows)).contains("\"readBoundary\":7");
+        assertThat(NeutralMessages.okResult(new NeutralResult.ResultSet(0, List.of(), List.of(), false)))
+                .doesNotContain("readBoundary");
+    }
+
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void readsTheLagASessionAccepts() throws Exception {
+        assertThat(NeutralMessages.maxReadLagTransactions(NeutralMessages.request(
+                "{\"command\":\"setAttributes\",\"attributes\":{\"maxReadLagTransactions\":0}}")))
+                .contains(java.util.OptionalLong.of(0));
+        assertThat(NeutralMessages.maxReadLagTransactions(NeutralMessages.request(
+                "{\"command\":\"setAttributes\",\"attributes\":{\"maxReadLagTransactions\":-1}}")))
+                .contains(java.util.OptionalLong.empty());
+        assertThat(NeutralMessages.maxReadLagTransactions(NeutralMessages.request(
+                "{\"command\":\"setAttributes\",\"attributes\":{\"maxReadLagTransactions\":null}}")))
+                .contains(java.util.OptionalLong.empty());
+        assertThat(NeutralMessages.maxReadLagTransactions(NeutralMessages.request(
+                "{\"command\":\"setAttributes\",\"attributes\":{\"autocommit\":true}}"))).isEmpty();
+    }
+
     @Test
     void writesResultsAndValuesAsJson() {
         final NeutralResult.ResultSet rows = new NeutralResult.ResultSet(3, List.of(new ResultColumn("balance",

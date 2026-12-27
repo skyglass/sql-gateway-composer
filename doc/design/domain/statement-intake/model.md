@@ -81,6 +81,7 @@ cancels it; the rules live in the entity (ADR-19).
 | PublishedDomainSchema | `net.skycomposer.sgc.gateway.intake.domain.PublishedDomainSchema` | PLANNED | schema, version (an event-sourced aggregate) |
 | ReadFloor | `net.skycomposer.sgc.gateway.intake.domain.ReadFloor` | IMPLEMENTED | per session of the gateway's protocol |
 | StatementRouterDomainService | `net.skycomposer.sgc.gateway.intake.domain.StatementRouterDomainService` | IMPLEMENTED | route |
+| StatementRouter | `net.skycomposer.sgc.gateway.intake.application.service.StatementRouterUseCase` | IMPLEMENTED | route a read of an exclusive schema, through `ReadRouter`; the applied positions through `ReadPositions` |
 | SchemaConfiguration | `net.skycomposer.sgc.gateway.intake.domain.SchemaConfiguration` | IMPLEMENTED | schema, mode, reference |
 | SchemaDeclaration | `net.skycomposer.sgc.gateway.intake.domain.SchemaDeclaration` | IMPLEMENTED | configuration, declared by, declared at, database states |
 | GatewayStatement | `net.skycomposer.sgc.gateway.intake.domain.GatewayStatement` | IMPLEMENTED | removed (create, drop), show, declare exclusive, end exclusive |
