@@ -668,4 +668,7 @@ Maintainer, 2026-12-25: "confirm all".
   readiness checks the readers' grants on every subscriber (`check-the-provided-grants-at-readiness-and-report-health`);
   the captured schema reuses the router (`route-reads-to-subscribers-and-writes-to-the-reference`); the slides, the
   video, and the run on AWS are `present-the-exclusive-replicable-virtual-schema-demo`.
+* Reads are routed to subscribers only on the gateway's own protocol in OS-1; reads of PostgreSQL's own driver stay on
+  the reference until `route-reads-of-the-postgresql-wire-protocol-to-subscribers` (after OS-1) (maintainer,
+  2026-12-27: "confirm all").
 
