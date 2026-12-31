@@ -27,6 +27,16 @@ Feature: exclusive-write-submitter
     Then the teller is answered with 1 changed row after "rewind-bank" applied the transfer
     And "rewind-bank" and "rewind-bank-copy" hold the same row, with the same id and booked_at
 
+  @id:scn~statement-intake.exclusive-write-submitter-writes-a-transfer-bound-as-untyped-text-through-sgc-jdbc~1
+  # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
+  # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
+  Scenario: Write Anna's transfer bound as untyped text through sgc-jdbc, as Semantic Graph Composer binds it
+    Given the teller is logged in to the gateway through sgc-jdbc with a password
+    When the teller sends Anna's transfer of 50 through sgc-jdbc with untyped parameters
+    Then the teller is answered with 1 changed row after "rewind-bank" applied the transfer
+    And "rewind-bank" and "rewind-bank-copy" hold the same row, with the same id and booked_at
+
   @id:scn~statement-intake.exclusive-write-submitter-answers-an-asynchronous-write-once-logged~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
   # Covers: uc~statement-intake.exclusive-write-submitter~1
@@ -78,6 +88,15 @@ Feature: exclusive-write-submitter
   # Needs: at
   Scenario: Create a table named without its schema in the session's schema on every database
     When Dana runs "CREATE TABLE notes (id bigint primary key, text text)" through the gateway with the search path "bank"
+    Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
+    And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
+
+  @id:scn~statement-intake.exclusive-write-submitter-creates-an-unqualified-table-after-set-config-sets-the-search-path~1
+  # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
+  # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
+  Scenario: Create a table named without its schema after set_config set the session's search path, as Flyway does
+    When Dana sets the search path "bank" with set_config and runs "CREATE TABLE notes (id bigint primary key, text text)" through the gateway
     Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
     And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
 

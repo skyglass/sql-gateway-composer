@@ -44,6 +44,15 @@ public interface ProviderSession extends AutoCloseable {
     void setAutocommit(boolean autocommit) throws ProviderException;
 
     /**
+     * @param sql a statement of the gateway protocol, its parameters marked {@code ?}
+     * @return the statement with its parameter markers as the database writes them, which the gateway decides on and
+     *         logs; the statement itself when the database marks them with {@code ?} too
+     */
+    default String nativeMarkers(final String sql) {
+        return sql;
+    }
+
+    /**
      * @return the schema that unqualified names of the session's statements resolve in
      * @throws ProviderException when the database refuses, or when the provider has no current schema
      */

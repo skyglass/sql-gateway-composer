@@ -78,6 +78,11 @@ public final class GuardedProviderSession implements ProviderSession {
     }
 
     @Override
+    public String nativeMarkers(final String sql) {
+        return this.session.nativeMarkers(sql);
+    }
+
+    @Override
     public SessionSettings settings() throws ProviderException {
         return guard(this.session::settings);
     }

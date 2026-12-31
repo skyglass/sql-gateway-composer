@@ -62,7 +62,8 @@ final class PostgresqlSessionRelay {
     private static final List<Pattern> CHANGES_SEARCH_PATH = List.of(
             Pattern.compile("(?is)(^|;)\\s*SET\\s+((SESSION|LOCAL)\\s+)?search_path\\b"),
             Pattern.compile("(?is)(^|;)\\s*RESET\\s+(search_path|ALL)\\b"),
-            Pattern.compile("(?is)(^|;)\\s*DISCARD\\s+ALL\\b"));
+            Pattern.compile("(?is)(^|;)\\s*DISCARD\\s+ALL\\b"),
+            Pattern.compile("(?is)\\bset_config\\s*\\(\\s*'search_path'"));
     private static final List<Pattern> CHANGES_ROLE = List.of(
             Pattern.compile("(?is)(^|;)\\s*SET\\s+((SESSION|LOCAL)\\s+)?(ROLE|SESSION\\s+AUTHORIZATION)\\b"),
             Pattern.compile("(?is)(^|;)\\s*RESET\\s+(ROLE|SESSION\\s+AUTHORIZATION|ALL)\\b"),

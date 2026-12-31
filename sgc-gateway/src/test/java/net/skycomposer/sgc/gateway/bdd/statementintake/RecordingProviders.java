@@ -153,6 +153,11 @@ public final class RecordingProviders implements DatabaseProviderLoader {
         }
 
         @Override
+        public String nativeMarkers(final String sql) {
+            return this.session.nativeMarkers(sql);
+        }
+
+        @Override
         public net.skycomposer.sgc.database.spi.ResultRows metadata(
                 final net.skycomposer.sgc.database.spi.MetadataQuery query) throws ProviderException {
             return this.session.metadata(query);

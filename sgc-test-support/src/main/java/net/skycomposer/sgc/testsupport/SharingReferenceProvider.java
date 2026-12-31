@@ -111,6 +111,11 @@ public final class SharingReferenceProvider implements DatabaseProvider {
         }
 
         @Override
+        public String nativeMarkers(final String sql) {
+            return this.shared.session.nativeMarkers(sql);
+        }
+
+        @Override
         public PreparedStatement prepare(final String sql) throws ProviderException {
             hold();
             final PreparedStatement prepared;

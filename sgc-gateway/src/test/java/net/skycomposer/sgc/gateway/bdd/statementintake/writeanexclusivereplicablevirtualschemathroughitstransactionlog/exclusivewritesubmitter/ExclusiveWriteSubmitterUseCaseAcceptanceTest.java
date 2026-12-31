@@ -104,6 +104,19 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
         }
     }
 
+    // [at -> scn~statement-intake.exclusive-write-submitter-writes-a-transfer-bound-as-untyped-text-through-sgc-jdbc~1]
+    @When("the teller sends Anna's transfer of {int} through sgc-jdbc with untyped parameters")
+    public void tellerSendsAnnasTransferWithUntypedParameters(final int amount) throws SQLException {
+        try (java.sql.PreparedStatement statement = this.router.tellerConnection().prepareStatement(
+                "INSERT INTO bank.transfers (id, amount, booked_at) VALUES (?, ?, ?)")) {
+            statement.setObject(1, java.util.UUID.randomUUID().toString(), java.sql.Types.OTHER);
+            statement.setObject(2, String.valueOf(amount), java.sql.Types.OTHER);
+            statement.setObject(3, java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).toString(),
+                    java.sql.Types.OTHER);
+            this.changedRows = statement.executeUpdate();
+        }
+    }
+
     @Then("the teller is answered with {int} changed row after {string} applied the transfer")
     public void tellerIsAnsweredWithTheChangedRow(final int rows, final String reference) throws SQLException {
         assertThat(this.changedRows).isEqualTo(rows);

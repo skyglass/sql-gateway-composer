@@ -33,6 +33,7 @@ public final class JdbcProviderSession implements ProviderSession {
     private final Runnable afterClose;
     private final java.util.Set<String> zonedTypeNames;
     private final SettingsReader settings;
+    private final java.util.function.UnaryOperator<String> markers;
     private final AtomicReference<Statement> running = new AtomicReference<>();
     private boolean implicit;
     private boolean readOnly;
@@ -73,6 +74,21 @@ public final class JdbcProviderSession implements ProviderSession {
      */
     public JdbcProviderSession(final Connection connection, final Runnable afterClose,
             final java.util.Set<String> zonedTypeNames, final SettingsReader settings) {
+        this(connection, afterClose, zonedTypeNames, settings, java.util.function.UnaryOperator.identity());
+    }
+
+    /**
+     * @param connection     the session's connection, opened with the client's own login
+     * @param afterClose     what the provider releases once the session closed
+     * @param zonedTypeNames the database's type names of a time or timestamp with a time zone that its driver reports
+     *                       as {@code TIME} or {@code TIMESTAMP}, read with their offset
+     * @param settings       reads the session's settings from its connection (ADR-214)
+     * @param markers        writes the parameter markers {@code ?} of a statement as the database marks them
+     */
+    public JdbcProviderSession(final Connection connection, final Runnable afterClose,
+            final java.util.Set<String> zonedTypeNames, final SettingsReader settings,
+            final java.util.function.UnaryOperator<String> markers) {
+        this.markers = markers;
         this.connection = connection;
         this.afterClose = afterClose;
         this.zonedTypeNames = java.util.Set.copyOf(zonedTypeNames);
@@ -88,6 +104,11 @@ public final class JdbcProviderSession implements ProviderSession {
          * @throws SQLException when the driver cannot tell
          */
         SessionSettings read(Connection connection) throws SQLException;
+    }
+
+    @Override
+    public String nativeMarkers(final String sql) {
+        return this.markers.apply(sql);
     }
 
     @Override

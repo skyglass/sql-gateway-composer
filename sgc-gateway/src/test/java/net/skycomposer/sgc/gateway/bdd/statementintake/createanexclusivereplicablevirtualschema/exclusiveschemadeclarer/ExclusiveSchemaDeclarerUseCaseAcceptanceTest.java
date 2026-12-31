@@ -397,6 +397,24 @@ public class ExclusiveSchemaDeclarerUseCaseAcceptanceTest {
         return run(who, TestProtocolConnector.jdbcUrl(REFERENCE, ""), inTransaction, sql);
     }
 
+    // [at -> scn~statement-intake.exclusive-write-submitter-creates-an-unqualified-table-after-set-config-sets-the-search-path~1]
+    @When("{word} sets the search path {string} with set_config and runs {string} through the gateway")
+    public void setsTheSearchPathWithSetConfigAndRuns(final String who, final String searchPath, final String sql)
+            throws SQLException {
+        try (Connection session = login(who, TestProtocolConnector.jdbcUrl(REFERENCE, ""));
+                java.sql.PreparedStatement path = session.prepareStatement(
+                        "SELECT set_config('search_path', ?, false)")) {
+            path.setString(1, searchPath);
+            path.executeQuery().close();
+            this.answer = new Answer(sql);
+            try (Statement statement = session.createStatement()) {
+                statement.execute(sql);
+            } catch (final SQLException exception) {
+                this.answer.error = exception;
+            }
+        }
+    }
+
     private Answer awaitAndRun(final CountDownLatch start, final String who, final String url, final String sql) {
         try {
             start.await();

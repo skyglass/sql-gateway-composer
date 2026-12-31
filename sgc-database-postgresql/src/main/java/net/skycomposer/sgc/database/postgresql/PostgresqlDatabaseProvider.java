@@ -56,7 +56,7 @@ public final class PostgresqlDatabaseProvider implements DatabaseProvider {
             throws ProviderException {
         final PostgresqlLogApplier.Connected connected = connect(endpoint, login);
         return new JdbcProviderSession(connected.connection(), connected.release(), ZONED_TYPE_NAMES,
-                PostgresqlDatabaseProvider::settings);
+                PostgresqlDatabaseProvider::settings, PostgresqlParameterMarkers::numbered);
     }
 
     /**

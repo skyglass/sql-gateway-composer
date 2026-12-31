@@ -365,7 +365,7 @@ public final class NeutralSession implements AutoCloseable {
     public int prepare(final String sql) throws ProviderException {
         final int handle = this.handles.incrementAndGet();
         this.statements.put(handle, this.session.prepare(sql));
-        this.texts.put(handle, sql);
+        this.texts.put(handle, this.session.nativeMarkers(sql));
         return handle;
     }
 
