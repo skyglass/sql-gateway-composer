@@ -34,8 +34,11 @@ import net.skycomposer.sgc.testsupport.TestCertificateAuthority;
 class LeaderElectionIT {
     private static final Duration WAIT = Duration.ofSeconds(15);
     private static final Duration INTERVAL = Duration.ofMillis(100);
-    /** The longest election (twice the minimum timeout), one interval to the next run, and its start. */
-    private static final Duration TAKEOVER = InstanceGroupPeers.ELECTION_TIMEOUT.multipliedBy(2).plus(INTERVAL)
+    /**
+     * Two of the longest elections (twice the minimum timeout each), since two followers that time out together split
+     * their votes and elect again, one interval to the next run, and its start.
+     */
+    private static final Duration TAKEOVER = InstanceGroupPeers.ELECTION_TIMEOUT.multipliedBy(4).plus(INTERVAL)
             .plusMillis(400);
     private final List<Run> runs = Collections.synchronizedList(new ArrayList<>());
     private final List<SimpleAsyncTaskScheduler> schedulers = new ArrayList<>();
