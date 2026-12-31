@@ -25,7 +25,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 @Service
 public final class StatementRouterDomainService {
     private static final String REPLICATE_ISSUE = "replicate-a-replicable-schema-to-a-subscriber-database";
-    private static final String EXCLUSIVE_ISSUE = "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql";
+    private static final String EXCLUSIVE_ISSUE = "accept-functions-and-triggers-in-an-exclusive-replicable-virtual-schema";
 
     private final String defaultReference;
 

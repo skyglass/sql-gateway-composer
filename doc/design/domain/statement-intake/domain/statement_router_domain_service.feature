@@ -137,6 +137,14 @@ Feature: Statement Router Domain Service
       | a               | DDL   | it takes the route "REPLICATE" to reference "bank"                                                                              |
       | a               | READ  | it passes through to reference "bank"                                                                                           |
 
+  @id:scn~domain-statement-router-domain-service_refuses-a-statement-outside-the-grammar-on-an-exclusive-schema~1
+  # Covers: dom~statement-router-domain-service~1
+  # Needs: at
+  Scenario: A Statement Outside the Grammar on an Exclusive Replicable Schema Is Refused Until Its Path Exists
+    Given schema "bank" is exclusive replicable on reference "bank"
+    When an "UNRECOGNIZED" statement is routed on session schema "bank"
+    Then it is refused with error code "E-SGC-20" naming the route "REPLICATE" and the issue "accept-functions-and-triggers-in-an-exclusive-replicable-virtual-schema"
+
   @id:scn~domain-statement-router-domain-service_reads-a-repeatable-login-from-the-subscribers-first~1
   # Covers: dom~statement-router-domain-service~1
   # Needs: at

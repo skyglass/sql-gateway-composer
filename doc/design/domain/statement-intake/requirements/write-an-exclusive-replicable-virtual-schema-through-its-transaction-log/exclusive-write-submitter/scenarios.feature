@@ -72,6 +72,15 @@ Feature: exclusive-write-submitter
     Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
     And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
 
+  @id:scn~statement-intake.exclusive-write-submitter-creates-an-unqualified-table-in-the-sessions-schema~1
+  # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1
+  # Covers: uc~statement-intake.exclusive-write-submitter~1
+  # Needs: at
+  Scenario: Create a table named without its schema in the session's schema on every database
+    When Dana runs "CREATE TABLE notes (id bigint primary key, text text)" through the gateway with the search path "bank"
+    Then Dana is answered "CREATE TABLE" after "rewind-bank" applied it
+    And on "rewind-bank" and "rewind-bank-copy" table "bank.notes" exists and belongs to the schema's owner role "bank_owner"
+
   @Slow
   @id:scn~statement-intake.exclusive-write-submitter-refuses-a-write-whose-outcome-is-not-known-yet~1
   # Covers: req~write-an-exclusive-replicable-virtual-schema-through-its-transaction-log~1

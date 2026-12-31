@@ -90,6 +90,7 @@ public class StatementRouterDomainServiceDomainAcceptanceTest {
 
     // [at -> scn~domain-statement-router-domain-service_routes-an-unrecognized-statement-as-a-write-on-the-session-schema~1]
     // [at -> scn~domain-statement-router-domain-service_sends-a-session-statement-to-the-session-schemas-reference~1]
+    // [at -> scn~domain-statement-router-domain-service_refuses-a-statement-outside-the-grammar-on-an-exclusive-schema~1]
     @When("a(n) {string} statement is routed on session schema {string}")
     public void aStatementIsRouted(final String kind, final String sessionSchema) {
         route(new StatementAnalysis(StatementKind.valueOf(kind), Set.of()), sessionSchema);

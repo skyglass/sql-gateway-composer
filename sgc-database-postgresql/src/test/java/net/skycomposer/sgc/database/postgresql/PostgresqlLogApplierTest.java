@@ -22,6 +22,17 @@ class PostgresqlLogApplierTest {
     }
 
     @Test
+    void leavesOutTheSchemasPostgresqlSearchesImplicitlyInFrontOfTheSessionsPath() {
+        assertThat(PostgresqlLogApplier.explicitSearchPath("\"pg_catalog\", \"bank\", \"public\""))
+                .isEqualTo("\"bank\", \"public\"");
+        assertThat(PostgresqlLogApplier.explicitSearchPath("\"pg_temp_3\", \"pg_catalog\", \"bank\""))
+                .isEqualTo("\"bank\"");
+        assertThat(PostgresqlLogApplier.explicitSearchPath("\"bank\", \"pg_catalog\"")).isEqualTo("\"bank\", \"pg_catalog\"");
+        assertThat(PostgresqlLogApplier.explicitSearchPath("\"pg_catalog\"")).isEmpty();
+        assertThat(PostgresqlLogApplier.explicitSearchPath("\"pg_catalogue\", \"bank\"")).isEqualTo("\"pg_catalogue\", \"bank\"");
+    }
+
+    @Test
     void keepsTheWritesOfADeadLetterAsJson() {
         final String control = String.valueOf((char) 1);
         assertThat(PostgresqlLogApplier.json(List.of(
