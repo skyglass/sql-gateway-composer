@@ -426,8 +426,8 @@ class BufferedBatchApplierUseCaseTest {
 
         assertThat(this.applied).containsEntry("rewind-bank/bank", 4L).containsEntry("rewind-bank-copy/bank", 4L);
         assertThat(run.applied()).isEqualTo(8);
-        assertThat(this.reported).containsExactly("rewind-bank/bank@4");
-        assertThat(this.carried.getFirst()).containsExactly(1L, 2L, 3L, 4L);
+        assertThat(this.reported).containsExactly("rewind-bank/bank@0", "rewind-bank/bank@4");
+        assertThat(this.carried).containsExactly(List.of(1L, 2L, 3L, 4L), List.of());
     }
 
     // [utest -> dsn~exclusive-replicable-virtual-schemas~1]
@@ -483,7 +483,7 @@ class BufferedBatchApplierUseCaseTest {
         exclusiveApplier().applyAll();
 
         assertThat(this.applied).containsEntry("rewind-bank-copy/bank", 2L);
-        assertThat(this.reported).containsExactly("rewind-bank/bank@2");
+        assertThat(this.reported).containsExactly("rewind-bank/bank@0", "rewind-bank/bank@2");
     }
 
     @Test

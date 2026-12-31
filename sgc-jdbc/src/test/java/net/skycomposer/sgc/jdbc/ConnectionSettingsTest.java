@@ -58,6 +58,18 @@ class ConnectionSettingsTest {
                 + "user=teller, password=***]");
     }
 
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void readsTheLagASessionAcceptsAndAcceptsAnyLagWithoutTheOption() throws SQLException {
+        assertThat(parse("jdbc:sgc://gw/bank?maxReadLagTransactions=0", null).maxReadLagTransactions())
+                .hasValue(0);
+        assertThat(parse("jdbc:sgc://gw/bank?maxReadLagTransactions=25", null).maxReadLagTransactions())
+                .hasValue(25);
+        assertThat(parse("jdbc:sgc://gw/bank", null).maxReadLagTransactions()).isEmpty();
+        assertThatThrownBy(() -> parse("jdbc:sgc://gw/bank?maxReadLagTransactions=-1", null))
+                .isInstanceOf(SQLException.class);
+    }
+
     @Test
     void keepsTwoFetchesOnTheirWayUnlessTheOptionSaysOtherwise() throws SQLException {
         assertThat(parse("jdbc:sgc://gw/bank", null).fetchesAhead()).isEqualTo(2);

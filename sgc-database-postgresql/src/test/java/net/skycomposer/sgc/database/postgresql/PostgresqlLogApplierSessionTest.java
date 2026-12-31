@@ -123,6 +123,35 @@ class PostgresqlLogApplierSessionTest {
         assertThat(this.session.usable(java.util.Set.of())).isEmpty();
     }
 
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void readsTheAppliedPositionWithoutCreatingTablesAndEndsItsReadTransaction() throws ProviderException {
+        this.position = 7;
+        this.calls.clear();
+        this.executed.clear();
+
+        assertThat(this.session.appliedPosition("transfers")).isEqualTo(7);
+        assertThat(this.calls).contains("commit");
+        assertThat(this.executed).noneMatch(sql -> sql.startsWith("CREATE"));
+    }
+
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void aPositionThatCannotBeReadIsTheProvidersFailureAndRollsBack() throws ProviderException {
+        this.connection = fake(Connection.class, (method, arguments) -> {
+            this.calls.add(method);
+            if ("prepareStatement".equals(method) && ((String) arguments[0]).startsWith("SELECT position")) {
+                throw new SQLException("terminating connection", "57P01");
+            }
+            return "prepareStatement".equals(method) ? prepared((String) arguments[0]) : null;
+        });
+        final LogApplier.ApplySession lost = new PostgresqlLogApplier((endpoint, login) -> new PostgresqlLogApplier
+                .Connected(this.connection, () -> this.released.set(true))).open(null, login(), "sgc_apply");
+
+        assertThatThrownBy(() -> lost.appliedPosition("transfers")).isInstanceOf(ProviderException.class);
+        assertThat(this.calls).contains("rollback");
+    }
+
     @Test
     void aRefusedQuestionIsTheProvidersFailure() {
         this.refuseTheQuestion = true;

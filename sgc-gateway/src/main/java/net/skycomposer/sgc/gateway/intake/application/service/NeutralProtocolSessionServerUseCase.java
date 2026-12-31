@@ -58,6 +58,7 @@ public class NeutralProtocolSessionServerUseCase {
     private final TokenLogins tokenLogins;
     private final System.Logger log;
     private Function<String, ClientStatements> statements = reference -> NeutralSession.PASSES;
+    private Optional<ReadRouter> router = Optional.empty();
     private GatewayStatements own = (statement, sessionSchema, reference, access) -> Optional.empty();
 
     /** The gateway's answers to its own statements, as for PostgreSQL's wire protocol (ADR-66). */
@@ -113,6 +114,30 @@ public class NeutralProtocolSessionServerUseCase {
      */
     public void decideStatements(final Function<String, ClientStatements> statements) {
         this.statements = statements;
+    }
+
+    /**
+     * Lets the gateway route the reads of exclusive replicable virtual schemas of every session (ADR-84). The
+     * protocol's inbound adapter gives the router, as only an inbound adapter runs a use case (ADR-19).
+     *
+     * @param router routes each read
+     */
+    public void routeReads(final ReadRouter router) {
+        this.router = Optional.of(router);
+    }
+
+    /**
+     * @param database the database
+     * @param login    the client's own login
+     * @return a session of the login on the database, which the reads of its session are routed to
+     * @throws ProviderException when the database is not configured or refuses the login
+     */
+    private ProviderSession openOn(final String database, final LoginCredentials login) throws ProviderException {
+        final ReferenceDatabase found = this.references.find(database).orElseThrow(
+                () -> new ProviderException("08006", "The database " + database + " is not configured.", null));
+        final DatabaseProvider provider = this.providers.provider(found.provider()).orElseThrow(
+                () -> new ProviderException("08006", "The provider of " + database + " is not installed.", null));
+        return new GuardedProviderSession(provider.name(), provider.open(this.endpoints.endpoint(found), login));
     }
 
     /**
@@ -209,7 +234,8 @@ public class NeutralProtocolSessionServerUseCase {
                             SessionRole.of(login.credentials().role()),
                             (statement, schema, access) -> this.own.answer(statement, schema, reference.get().name(),
                                     access),
-                            Optional.of(granted.credentials()))), provider.name());
+                            Optional.of(granted.credentials()), this.router.map(router ->
+                                    new NeutralSession.Reads(router, this::openOn)))), provider.name());
         } catch (final ProviderException exception) {
             granted.refusedByDatabase().run();
             return new LoginOutcome.Refused(refusal(granted.credentials(), exception));

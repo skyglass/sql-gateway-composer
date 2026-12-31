@@ -21,7 +21,9 @@ aggregates of its client library, so the gateway does not depend on a library th
 
 ## What the product is
 
-SQL Gateway Composer is a scalable SQL gateway behind a load balancer, with high write throughput and replicable
+SQL Gateway Composer turns any relational database into a distributed database: with only the gateway, S3-compatible
+storage, and the database, and no message broker, the database gets an ordered, replicated log with the principles of a
+distributed log (ADR-216). It is a scalable SQL gateway behind a load balancer, with high write throughput and replicable
 databases, and it composes event-sourced persistence on any relational database on top with its client library,
 [Semantic Graph Composer](https://github.com/skyglass/semantic-graph-composer):
 

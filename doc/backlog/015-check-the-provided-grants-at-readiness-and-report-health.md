@@ -59,6 +59,9 @@ Readiness reports the grants of `bank_app` and `payments_feed`.
   each database's eligibility; a subscriber that loses a grant or the schema stops its apply and the others go on, and
   once its grant is back it subscribes again and catches up once, without a duplicate. Two instances run the check once
   per interval (ADR-52), tested with two instances.
+* Readiness also checks, on every subscriber of an exclusive replicable virtual schema, that the roles of the clients
+  that read it exist with their grants, and names a missing one in a warning with its mitigation, so a read routed
+  there is not refused (gap review of GH-117, maintainer, 2026-12-27: "confirm all").
 * The demo slice's documents or generated artifacts exist and are traced.
 
 ## Tasks

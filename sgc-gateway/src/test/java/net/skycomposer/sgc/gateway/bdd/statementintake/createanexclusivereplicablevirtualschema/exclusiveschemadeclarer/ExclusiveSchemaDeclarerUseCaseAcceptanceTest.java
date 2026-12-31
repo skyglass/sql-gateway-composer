@@ -219,6 +219,12 @@ public class ExclusiveSchemaDeclarerUseCaseAcceptanceTest {
         this.answer = run(who, false, sql);
     }
 
+    // [at -> scn~statement-intake.exclusive-write-submitter-creates-an-unqualified-table-in-the-sessions-schema~1]
+    @When("{word} runs {string} through the gateway with the search path {string}")
+    public void runsThroughTheGatewayWithTheSearchPath(final String who, final String sql, final String searchPath) {
+        this.answer = run(who, TestProtocolConnector.jdbcUrl(REFERENCE, "&currentSchema=" + searchPath), false, sql);
+    }
+
     /** @return the refusal of the last statement run through the gateway; {@code null} when it was answered */
     public SQLException refusal() {
         return this.answer.error;

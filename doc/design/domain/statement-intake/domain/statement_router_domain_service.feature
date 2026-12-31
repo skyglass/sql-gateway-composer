@@ -136,3 +136,28 @@ Feature: Statement Router Domain Service
       | an asynchronous | WRITE | it takes the route "REPLICATE" to reference "bank"                                                                              |
       | a               | DDL   | it takes the route "REPLICATE" to reference "bank"                                                                              |
       | a               | READ  | it passes through to reference "bank"                                                                                           |
+
+  @id:scn~domain-statement-router-domain-service_refuses-a-statement-outside-the-grammar-on-an-exclusive-schema~1
+  # Covers: dom~statement-router-domain-service~1
+  # Needs: at
+  Scenario: A Statement Outside the Grammar on an Exclusive Replicable Schema Is Refused Until Its Path Exists
+    Given schema "bank" is exclusive replicable on reference "bank"
+    When an "UNRECOGNIZED" statement is routed on session schema "bank"
+    Then it is refused with error code "E-SGC-20" naming the route "REPLICATE" and the issue "accept-functions-and-triggers-in-an-exclusive-replicable-virtual-schema"
+
+  @id:scn~domain-statement-router-domain-service_reads-a-repeatable-login-from-the-subscribers-first~1
+  # Covers: dom~statement-router-domain-service~1
+  # Needs: at
+  Scenario: A Read of a Repeatable Login Tries the Subscribers First, Then the Reference
+    Given schema "bank" is exclusive replicable on reference "bank-ref" with subscribers "copy-1" and "copy-2"
+    When a read of "bank.transfers" comes from a session of the gateway's protocol whose login can be opened again
+    Then it tries "copy-1", "copy-2", and then "bank-ref"
+
+  @id:scn~domain-statement-router-domain-service_reads-any-other-login-from-the-reference~1
+  # Covers: dom~statement-router-domain-service~1
+  # Needs: at
+  Scenario: A Read of Any Other Session Goes to the Reference
+    Given schema "bank" is exclusive replicable on reference "bank-ref" with subscribers "copy-1" and "copy-2"
+    When a read of "bank.transfers" comes from a session whose login cannot be opened again, or from PostgreSQL's own driver
+    Then it tries only "bank-ref"
+

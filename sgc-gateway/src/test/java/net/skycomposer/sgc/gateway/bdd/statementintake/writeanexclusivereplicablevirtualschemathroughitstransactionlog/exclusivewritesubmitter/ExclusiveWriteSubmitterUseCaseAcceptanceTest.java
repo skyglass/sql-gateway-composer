@@ -73,6 +73,10 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
     /** A gateway instance of the scenario's own beside the shared one, which Ben logs in through. */
     private net.skycomposer.sgc.gateway.intake.internal.adapter.protocol.OwnProtocolInstance second;
     private final List<SQLException> together = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Routes the teller's session of sgc-jdbc, which sends Anna's transfer. */
+    private final net.skycomposer.sgc.gateway.bdd.statementintake.routereadstosubscribersandwritestothereference
+            .statementrouter.StatementRouterUseCaseAcceptanceTest router;
+    private int changedRows = -1;
     /** The amounts of the two instances' writes, in the order of the schema's transaction log. */
     private List<String> logOrder;
     private static final String BEN = "ben";
@@ -82,10 +86,29 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
             + "xmin::text::bigint, ctid) FROM bank.transfers";
 
     ExclusiveWriteSubmitterUseCaseAcceptanceTest(final ReplicatedWritePinnerUseCaseAcceptanceTest pinner,
-            final ExclusiveSchemaDeclarerUseCaseAcceptanceTest declarer, final ApplicationContext application) {
+            final ExclusiveSchemaDeclarerUseCaseAcceptanceTest declarer, final ApplicationContext application,
+            final net.skycomposer.sgc.gateway.bdd.statementintake.routereadstosubscribersandwritestothereference
+                    .statementrouter.StatementRouterUseCaseAcceptanceTest router) {
         this.pinner = pinner;
         this.declarer = declarer;
         this.application = application;
+        this.router = router;
+    }
+
+    // [at -> scn~statement-intake.exclusive-write-submitter-writes-a-transfer-sent-through-sgc-jdbc~1]
+    @When("the teller sends Anna's transfer of {int} through sgc-jdbc")
+    public void tellerSendsAnnasTransfer(final int amount) throws SQLException {
+        try (java.sql.Statement statement = this.router.tellerConnection().createStatement()) {
+            this.changedRows = statement.executeUpdate("INSERT INTO bank.transfers (id, amount, booked_at) VALUES "
+                    + "(gen_random_uuid(), " + amount + ", now())");
+        }
+    }
+
+    @Then("the teller is answered with {int} changed row after {string} applied the transfer")
+    public void tellerIsAnsweredWithTheChangedRow(final int rows, final String reference) throws SQLException {
+        assertThat(this.changedRows).isEqualTo(rows);
+        assertThat(ReplicatedWritePinnerUseCaseAcceptanceTest.asOwner(reference,
+                "SELECT count(*) FROM bank.transfers")).isEqualTo(String.valueOf(rows));
     }
 
     @After
@@ -230,10 +253,12 @@ public class ExclusiveWriteSubmitterUseCaseAcceptanceTest {
 
     /** @return the position both databases applied, once the subscriber applied what the reference did */
     public static long awaitBothApplied() throws SQLException {
-        final long position = appliedPosition(REFERENCE);
-        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() ->
-                assertThat(appliedPosition(SUBSCRIBER)).isEqualTo(position));
-        return position;
+        final long[] position = new long[1];
+        Awaitility.await().atMost(SOON).pollInterval(Duration.ofMillis(100)).untilAsserted(() -> {
+            position[0] = appliedPosition(REFERENCE);
+            assertThat(appliedPosition(SUBSCRIBER)).isEqualTo(position[0]);
+        });
+        return position[0];
     }
 
     /**

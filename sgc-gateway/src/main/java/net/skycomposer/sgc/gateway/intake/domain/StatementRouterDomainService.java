@@ -1,5 +1,6 @@
 package net.skycomposer.sgc.gateway.intake.domain;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +25,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 @Service
 public final class StatementRouterDomainService {
     private static final String REPLICATE_ISSUE = "replicate-a-replicable-schema-to-a-subscriber-database";
-    private static final String EXCLUSIVE_ISSUE = "commit-writes-to-the-transaction-log-and-apply-them-to-postgresql";
+    private static final String EXCLUSIVE_ISSUE = "accept-functions-and-triggers-in-an-exclusive-replicable-virtual-schema";
 
     private final String defaultReference;
 
@@ -149,6 +150,24 @@ public final class StatementRouterDomainService {
      * @param issue     the issue that adds the path
      * @return the refusal of the route, with its error code and mitigation
      */
+    /**
+     * The databases a read of an exclusive replicable virtual schema tries, in order: its subscribers first, in their
+     * declared order, and then the reference, when the gateway can open the session's login again; only the reference
+     * otherwise.
+     *
+     * @param databases  the schema's databases, the reference first
+     * @param repeatable whether the gateway can open the session's login again
+     * @return the databases the read tries, in order
+     */
+    public static List<String> readOrder(final List<String> databases, final boolean repeatable) {
+        if (!repeatable || databases.size() < 2) {
+            return List.of(databases.getFirst());
+        }
+        final List<String> order = new ArrayList<>(databases.subList(1, databases.size()));
+        order.add(databases.getFirst());
+        return List.copyOf(order);
+    }
+
     public static RouteDecision notAvailableYet(final Route route, final String schema, final String reference,
             final String issue) {
         return RouteDecision.refused(route, Optional.of(reference), ErrorMessage.error("E-SGC-20")

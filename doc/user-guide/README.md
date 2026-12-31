@@ -358,6 +358,40 @@ and `E-SGC-175`. While the instance group cannot end the log, the drop is refuse
 declaration stays. A new declaration of the schema gets a log of its own, with another identity, whose positions go on
 from the old log's last one.
 
+#### Reads from the schema's databases
+
+A read of an exclusive replicable virtual schema through `sgc-jdbc`, logged in with a token or a password, runs on one of the
+schema's databases: the subscribers first, in their declared order, then the reference. It runs on the first one that
+has applied the session's read floor: the session's own writes and the newest position its earlier reads saw. That
+way a session reads its own writes and never sees time go backwards. The gateway reads each database's applied position
+with the database's apply login, just before the read, and names it in the answer as the read boundary. The answer
+includes every write of the schema's transaction log up to that position:
+
+```java
+try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM bank.transfers")) {
+    OptionalLong boundary = rows.unwrap(net.skycomposer.sgc.jdbc.RoutedResult.class).readBoundary();
+}
+```
+
+A new session's first read comes from a database that has applied at least what the reference had applied when it
+started. So when `sgc-jdbc` reconnects to another gateway instance, the read after the failover never comes from a
+database behind the last read.
+
+A session that accepts only a little lag says so with `maxReadLagTransactions` in its URL, for example
+`jdbc:sgc://gateway:8765/rewind-bank?login=token&maxReadLagTransactions=0`. A read that no database can answer within
+it waits up to `sgc.gateway.intake.read-position-wait` (`5s`), and is then refused with `55000` and `E-SGC-187`;
+send it again once the apply caught up. A subscriber runs the read in a read-only session of the client's own login.
+When it refuses the read, for example because the role lacks `SELECT` there, or when it fails before the first row,
+the next database answers. The gateway then logs `W-SGC-186` once, naming the database and the role: grant the role
+the same privileges on every database of the schema.
+
+The reference answers every other read, with its read boundary:
+
+* the reads of PostgreSQL's own driver;
+* the reads inside an explicit transaction;
+* the reads of a prepared statement;
+* the reads of a session that changed a setting or its role.
+
 Until then, a replicable configuration of the older kind is written by the DBA into the configuration database, without
 an audit row:
 
@@ -436,6 +470,7 @@ than `sgc.gateway.intake.max-expression-depth`, before the gateway parses it.
 | `sgc.gateway.references.<name>.catalog-user` | none | the catalog login of reference `<name>`, which reads its structures and no row |
 | `sgc.gateway.references.<name>.catalog-password` | none | a secret reference to the catalog login's password |
 | `sgc.gateway.intake.metadata-wait` | `1s` | how long a write waits for the catalog to read a name it has not cached; a slower name passes |
+| `sgc.gateway.intake.read-position-wait` | `5s` | how long a read of an exclusive replicable virtual schema waits for a database at the session's read floor and within its accepted lag; then it is refused with `55000` and `E-SGC-187` |
 | `sgc.gateway.intake.unknown-name-ttl` | `10s` | how long a refused name is refused without reading the catalog again |
 | `sgc.gateway.intake.structure-max-age` | `60s` | how old a cached structure may become before it is read again, which catches a change the DBA made directly |
 | `sgc.gateway.intake.max-expression-depth` | `200` | the deepest nesting the gateway parses; the parser takes about 1200 on the default 1 MB thread stack |

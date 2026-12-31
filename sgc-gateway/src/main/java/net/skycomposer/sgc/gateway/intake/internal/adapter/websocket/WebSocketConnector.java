@@ -37,6 +37,7 @@ import net.skycomposer.sgc.gateway.SecretReference;
 import net.skycomposer.sgc.gateway.SecretStore;
 import net.skycomposer.sgc.gateway.intake.application.service.NeutralProtocolSessionServerUseCase;
 import net.skycomposer.sgc.gateway.intake.application.service.ProtocolSessionKeeperUseCase;
+import net.skycomposer.sgc.gateway.intake.application.service.StatementRouterUseCase;
 import net.skycomposer.sgc.gateway.intake.domain.Refusal;
 
 /**
@@ -93,6 +94,16 @@ class WebSocketConnector implements JettyServerCustomizer, SmartLifecycle {
             this.server.decideStatements(decisions::statements);
             this.server.answerGatewayStatements(decisions::gatewayStatement);
         });
+    }
+
+    /**
+     * Lets the gateway route the reads of exclusive replicable virtual schemas to their databases (ADR-84).
+     *
+     * @param router routes each read
+     */
+    @Autowired
+    void routeReads(final Optional<StatementRouterUseCase> router) {
+        router.ifPresent(this.server::routeReads);
     }
 
     /**

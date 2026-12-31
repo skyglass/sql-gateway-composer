@@ -16,6 +16,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import net.skycomposer.sgc.database.spi.MetadataQuery;
@@ -24,6 +25,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
 import net.skycomposer.sgc.gateway.Secret;
 import net.skycomposer.sgc.gateway.intake.application.service.NeutralLogin;
 import net.skycomposer.sgc.gateway.intake.application.service.NeutralResult;
+import net.skycomposer.sgc.gateway.intake.application.service.NeutralSession;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.JsonNode;
@@ -50,6 +52,8 @@ final class NeutralMessages {
     private static final String RESULT_SET = "resultSet";
     private static final String RESULT_TYPE = "resultType";
     private static final String COLUMNS = "columns";
+    /** The field of a routed read's answer that names its read boundary (ADR-84). */
+    static final String READ_BOUNDARY = "readBoundary";
 
     /** The commands of the protocol, as the document lists them. */
     enum Command {
@@ -263,6 +267,21 @@ final class NeutralMessages {
 
     /**
      * @param message the attributes to set
+     * @return the most lag, in transactions, the session accepts for a routed read, if given; a negative number or
+     *         {@code null} accepts any lag
+     */
+    static Optional<OptionalLong> maxReadLagTransactions(final JsonNode message) {
+        final JsonNode attributes = message.path(ATTRIBUTES);
+        if (!attributes.has(NeutralSession.MAX_READ_LAG_TRANSACTIONS)) {
+            return Optional.empty();
+        }
+        final JsonNode value = attributes.path(NeutralSession.MAX_READ_LAG_TRANSACTIONS);
+        return Optional.of(value.isIntegralNumber() && value.longValue() >= 0 ? OptionalLong.of(value.longValue())
+                : OptionalLong.empty());
+    }
+
+    /**
+     * @param message the attributes to set
      * @return the current schema, if given
      */
     static Optional<String> currentSchema(final JsonNode message) {
@@ -425,6 +444,10 @@ final class NeutralMessages {
             json.writeNumber(rows.handle());
             json.writeName("hasMore");
             json.writeBoolean(rows.more());
+            if (rows.boundary().isPresent()) {
+                json.writeName(READ_BOUNDARY);
+                json.writeNumber(rows.boundary().getAsLong());
+            }
             json.writeName(COLUMNS);
             json.writeStartArray();
             for (final ResultColumn column : rows.columns()) {
@@ -503,6 +526,7 @@ final class NeutralMessages {
     private static ObjectNode resultSet(final NeutralResult.ResultSet rows) {
         final ObjectNode resultSet = NODES.objectNode().put("resultSetHandle", rows.handle())
                 .put("hasMore", rows.more());
+        rows.boundary().ifPresent(boundary -> resultSet.put(READ_BOUNDARY, boundary));
         final ArrayNode columns = resultSet.putArray(COLUMNS);
         for (final ResultColumn column : rows.columns()) {
             columns.addObject().put("name", column.label()).put("type", column.type())

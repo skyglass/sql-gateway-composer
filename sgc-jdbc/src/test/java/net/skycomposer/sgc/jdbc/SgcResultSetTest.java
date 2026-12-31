@@ -51,6 +51,17 @@ class SgcResultSetTest {
                 + "\"columns\":" + COLUMNS + ",\"rows\":" + rows + "}"), 10, 0);
     }
 
+    // [utest -> dsn~read-write-routing~1]
+    @Test
+    void namesTheReadBoundaryOfARoutedReadAndNoneOfAnother() throws SQLException {
+        final ResultSet routed = new SgcResultSet(null, null, Json.MAPPER.readTree("{\"resultSetHandle\":0,"
+                + "\"hasMore\":false,\"readBoundary\":12,\"columns\":" + COLUMNS + ",\"rows\":[]}"), 10, 0);
+
+        assertThat(routed.isWrapperFor(RoutedResult.class)).isTrue();
+        assertThat(routed.unwrap(RoutedResult.class).readBoundary()).hasValue(12);
+        assertThat(result("[]").unwrap(RoutedResult.class).readBoundary()).isEmpty();
+    }
+
     @Test
     void readsEveryTypeAsPostgresqlsDriverDoes() throws SQLException, IOException {
         final ResultSet rows = result("[" + ROW + "]");

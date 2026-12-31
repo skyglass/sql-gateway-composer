@@ -1,6 +1,6 @@
 # Move the Gateway's Configuration onto Composer Aggregates
 
-**Milestone:** OS-1
+**Milestone:** OS-2 (moved from OS-1: superseded by ADR-77, which keeps the gateway's configuration in plain SQL tables; maintainer, 2026-12-27: "confirm all")
 
 ## Goal
 

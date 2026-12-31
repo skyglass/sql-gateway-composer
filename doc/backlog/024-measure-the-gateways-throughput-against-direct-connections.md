@@ -13,8 +13,8 @@ Measure throughput and latency of Rewind Bank's transactions and reads through t
 
 ## Dependencies
 
+* `record-the-domain-events-of-every-save-and-answer-as-of-any-time`
 * `route-reads-to-subscribers-and-writes-to-the-reference`
-* `correct-an-event-by-rewinding-and-replaying`
 
 ## Demo Slice (Rewind Bank)
 
@@ -29,6 +29,13 @@ Transfers and balance reads of Rewind Bank are the benchmark's load.
   runs as a smoke run; ADR-193's 70% threshold is judged on the production-like profile of
   `define-and-prove-the-products-quality-goals-on-load-profiles` (maintainer, 2026-12-12).
 * The demo slice's documents or generated artifacts exist and are traced.
+
+* The acknowledgement latency of an asynchronous write (from the client's write to the gateway's answer, which waits for
+  one object write to S3-compatible storage) is measured at the median, 99th, and 99.9th percentile, beside the
+  throughput, and published in the user guide with the storage it was measured on. It is a deliberate trade: object
+  storage instead of the brokers' own disks buys durability across zones without replicating between brokers, elastic
+  and cheap storage, and stateless instances, at the price of tens of milliseconds per acknowledgement, as a broker that
+  writes its log straight to object storage pays it too (maintainer, 2026-12-27: "confirm").
 
 ## Tasks
 

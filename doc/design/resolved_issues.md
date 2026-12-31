@@ -640,9 +640,35 @@ Maintainer, 2026-12-25: "confirm all".
   (`replicate-a-replicable-schema-to-a-subscriber-database`) (maintainer, 2026-12-27).
 * The third design handoff of the client library (2026-12-27, maintainer: "confirm all"): every name joined into SQL is
   quoted and checked in the build, and configured names are checked at start
-  (`check-in-the-build-that-every-name-joined-into-sql-is-quoted`); the instance and intake batch of the apply history
+  (`quote-every-name-the-gateway-writes-into-its-own-sql`, which already held both, so the planned 064 was removed and its number stays unused); the instance and intake batch of the apply history
   stay for the gateway's own operations (`view-the-log-status-and-apply-history`); a provider of another interface
   version is refused at start (`replicate-a-replicable-schema-to-a-subscriber-database`). Not pursued: a check of Code
   Mapping tables (`DomainModelSynchronizationArchitectureTest` already compares them), migrations naming their
   database (the gateway's generated migrations retire with `sgc-composer`).
+* The review of OS-1's scope (maintainer, 2026-12-27: "confirm your suggestions"): partitions of the log, the
+  acknowledgement order across partitions, partition columns, encryption at rest by the gateway, actors for the
+  gateway's lifecycles, the repair of differences, and the self-hosted configuration log move to OS-2 by timing, since
+  the demos need one ordered log per schema; the Tidal Market and Encore Supply demos move to OS-2, and the upgrade of
+  a deployed model runs on Rewind Bank alone in OS-1; secret rotation, bound tokens, the administrator roles, token
+  logins of the gateway's own users, the operator web UI, time-series schemas, and long-running operations move to
+  OS-2 as hardening beyond the prototype. The OS-1 orientation scenario no longer waits for partitions.
+* The gateway turns any relational database into a distributed database without a message broker: it builds what
+  makes a database distributed and leaves single-node work to the database (ADR-216's open point, AGENTS.md), and the
+  log is proven under faults (`prove-the-log-under-faults`, OS-1) (maintainer, 2026-12-27: "confirm").
+* The event-sourcing framework of the project's own composer (41 issues, from generated aggregates to corrections) moves
+  to OS-2 as superseded by Semantic Graph Composer, and `move-the-gateways-configuration-onto-composer-aggregates` as
+  superseded by ADR-77; the gateway's own part of phase 3 is
+  `record-the-domain-events-of-every-save-and-answer-as-of-any-time` (OS-1), which takes the client library's answer to
+  the consultation of 2026-12-27 on consumer groups, handlers, snapshots, history tables, deadlines, and corrections
+  (maintainer, 2026-12-27: "confirm all").
+* The gap review of GH-117 (maintainer, 2026-12-27: "confirm all"): a read goes to a subscriber only for a login the
+  gateway can repeat; a role the subscriber refuses falls back to the reference; the position is read in the read's own
+  snapshot; reads are monotonic per session; the read boundary and the accepted lag are a protocol status and a
+  session setting; a subscriber failing before the first row falls back (`route-reads-and-run-the-exclusive-replicable-virtual-schema-demo`);
+  readiness checks the readers' grants on every subscriber (`check-the-provided-grants-at-readiness-and-report-health`);
+  the captured schema reuses the router (`route-reads-to-subscribers-and-writes-to-the-reference`); the slides, the
+  video, and the run on AWS are `present-the-exclusive-replicable-virtual-schema-demo`.
+* Reads are routed to subscribers only on the gateway's own protocol in OS-1; reads of PostgreSQL's own driver stay on
+  the reference until `route-reads-of-the-postgresql-wire-protocol-to-subscribers` (after OS-1) (maintainer,
+  2026-12-27: "confirm all").
 

@@ -2585,12 +2585,15 @@ Needs: impl, utest
 #### ADR-84: Reads go to caught-up subscribers, everything else to the reference
 `dsn~read-write-routing~1`
 
-A statement is classified by the session's transaction state and a conservative classifier of the dialect (`SqlDialect.isProvenReadOnly`); a proven read-only statement outside a transaction goes to a subscriber whose applied position is at least the session's last write position (from the journal), any other statement to the reference. Uncertain means reference.
+A statement is classified by the session's transaction state and the reference's statement grammar: a read of exactly one exclusive replicable virtual schema, outside an explicit transaction and not prepared, from a session whose login the gateway can open again (a token login of `sgc-jdbc`, with no setting or role changed), goes to the first of the schema's subscribers, then the reference, that admits the session's read floor and its accepted lag; any other statement goes to the reference. Uncertain means reference. The gateway reads each database's applied position with its apply login just before the read, names it in the answer as the read boundary, and raises the session's floor to it; after a write, and at a session's start, the floor first rises to the reference's applied position, which includes the write and everything an earlier session of the client read, so a reconnect to another instance never reads behind the last read. A subscriber that refuses the read or fails before its first row leaves it to the next database, with one warning per database, role, and SQLSTATE. When no database admits the read within `sgc.gateway.intake.read-position-wait`, it is refused with `55000`; a subscriber session is read-only, so a read that writes fails there instead of changing a copy.
 
-Status: proposed
+Status: draft
 
 Covers:
 - `constr~horizontal-scalability~1`
+- `thrt~gateway-acts-with-rights-of-its-own~1`
+
+Needs: impl, utest, itest
 
 #### ADR-85: Connections are pooled per login identity and reused between transactions
 `dsn~connections-pooled-per-identity~1`
@@ -3281,6 +3284,17 @@ database's WAL; reconciling a restored database with the log, which needs a rule
 
 `replay-the-transaction-log-onto-a-new-database` proves the exclusive side by rebuilding a database from position 1,
 and `replicate-a-replicable-schema-to-a-subscriber-database` the captured side.
+
+Open point (maintainer, 2026-12-27: "confirm"): the gateway turns a database into a distributed database, so it
+builds what makes a database distributed and leaves to the database what it does on one node. The gateway owns the
+ordered, durable log in object storage, its partitions and their order, the replication to every database with its
+applied positions, idempotent producers, exactly-once apply and dead letters, retention, compaction, replay, reads as
+of any time, and consumers that read from a position. The database keeps query execution, indexes, constraints, its
+own authorization (ADR-215), transactions within one database, and the storage of the current state. Every gap review
+asks of a new feature which side it belongs to, and a feature that would rebuild a single-node concern in the gateway
+is refused or redesigned. The log needs evidence beyond example tests: property tests of the apply, and fault
+injection (`prove-the-log-under-faults`). Backup, restore, and upgrade cover the instance group with its object
+storage and the databases together.
 
 Status: proposed
 

@@ -1,6 +1,6 @@
 # Run Encore Supply's Cancellations, a Fourth Demo That Undoes Orders with Compensations
 
-**Milestone:** OS-1
+**Milestone:** OS-2 (moved from OS-1: OS-1 is proven by Rewind Bank alone; maintainer, 2026-12-27: "confirm your suggestions")
 
 ## Goal
 
@@ -10,6 +10,10 @@ steps meets a cancelling error, cancels the order, and undoes every completed co
 in reverse order, once, as events that a replay never sends again and a travel back in time shows (ADR-175, maintainer,
 2026-12-09). Rewind Bank keeps its simple undo of a failed transfer as a rule of `Transfer`; this demo is where failure
 handling belongs to the business process.
+
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
 
 ## Design (proposed, to be confirmed with the maintainer)
 

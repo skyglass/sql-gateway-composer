@@ -30,6 +30,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  */
 final class PostgresqlLogApplier implements LogApplier {
     private static final Pattern IDENTIFIER = Pattern.compile("[a-z_][a-z0-9_]{0,62}");
+    private static final Pattern IMPLICIT_SCHEMAS = Pattern.compile("^(?:\"(?:pg_temp(?:_\\d+)?|pg_catalog)\"(?:, |$))+");
     private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final Set<String> CONFLICTS = Set.of("40001", "40P01", LOCK_NOT_AVAILABLE);
     private static final String MEMBER = "sgc_apply_member";
@@ -188,6 +189,19 @@ final class PostgresqlLogApplier implements LogApplier {
                 final long position = read(this.positionOf, bufferedSchema);
                 this.connection.commit();
                 return position;
+            }
+        }
+
+        // [impl -> dsn~read-write-routing~1]
+        @Override
+        public long appliedPosition(final String bufferedSchema) throws ProviderException {
+            try {
+                final long position = read(this.positionOf, bufferedSchema);
+                this.connection.commit();
+                return position;
+            } catch (final SQLException exception) {
+                rollbackQuietly(exception);
+                throw failed(exception);
             }
         }
 
@@ -377,7 +391,7 @@ final class PostgresqlLogApplier implements LogApplier {
             try (Statement statement = this.connection.createStatement()) {
                 statement.execute("SAVEPOINT " + MEMBER);
                 try {
-                    update("SELECT set_config('search_path', ?, true)", member.searchPath());
+                    update("SELECT set_config('search_path', ?, true)", explicitSearchPath(member.searchPath()));
                     if (this.owner.isPresent()) {
                         statement.execute("SET LOCAL ROLE " + this.owner.get());
                     }
@@ -570,6 +584,15 @@ final class PostgresqlLogApplier implements LogApplier {
                 this.connected.release().run();
             }
         }
+    }
+
+    /**
+     * @param searchPath the session's search path at intake, with the schemas PostgreSQL searches implicitly in front
+     * @return the path without them: PostgreSQL still searches them first, and a structure change creates its relation
+     *         in the session's own first schema, as it did in the client's session
+     */
+    static String explicitSearchPath(final String searchPath) {
+        return IMPLICIT_SCHEMAS.matcher(searchPath).replaceFirst("");
     }
 
     /**

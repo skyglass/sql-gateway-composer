@@ -15,6 +15,10 @@ metaphor that everyone knows: a chess tournament played on boards in Tokyo, Berl
 The demo makes the patterns of `replay-the-applications-code-against-its-recorded-histories` and of the replicable
 transaction log visible to a person who has never heard of event sourcing (maintainer, 2026-12-11).
 
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## Design (proposed, to be confirmed with the maintainer)
 
 * **The metaphor, one term each** (the demo's glossary maps it onto the product's terms):

@@ -1,6 +1,6 @@
 # Run Tidal Market, a Second Demo Whose Prices Follow Demand
 
-**Milestone:** OS-1
+**Milestone:** OS-2 (moved from OS-1: OS-1 is proven by Rewind Bank alone; maintainer, 2026-12-27: "confirm your suggestions")
 
 ## Goal
 
@@ -12,6 +12,10 @@ processor. Every price can be explained, traced back in time, and recomputed aft
 Source (maintainer, 2026-12-08): a dynamic-pricing workshop application built from a broker, change-data capture, a
 stream processor, a machine-learning model, and a web UI, reduced to what shows the product. Its banking services are
 left out, because Rewind Bank already shows transfers and their compensation.
+
+**Data through the gateway (maintainer, 2026-12-27):** the demo creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
 
 ## Design (proposed, to be confirmed with the maintainer)
 

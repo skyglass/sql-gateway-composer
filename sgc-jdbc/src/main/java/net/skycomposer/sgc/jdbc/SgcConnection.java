@@ -24,6 +24,7 @@ final class SgcConnection implements UnsupportedConnectionMethods {
     private static final String AUTOCOMMIT_ATTRIBUTE = "autocommit";
     private static final String CURRENT_SCHEMA = "currentSchema";
     private static final String READ_ONLY = "readOnly";
+    private static final String MAX_READ_LAG_TRANSACTIONS = "maxReadLagTransactions";
     private final ConnectionSettings settings;
     private final GatewaySession session;
     private final Properties clientInfo = new Properties();
@@ -73,6 +74,7 @@ final class SgcConnection implements UnsupportedConnectionMethods {
         if (settings.readOnly()) {
             attributes.put(READ_ONLY, true);
         }
+        settings.maxReadLagTransactions().ifPresent(lag -> attributes.put(MAX_READ_LAG_TRANSACTIONS, lag));
         try {
             if (!attributes.isEmpty()) {
                 connection.setAttributes(attributes);

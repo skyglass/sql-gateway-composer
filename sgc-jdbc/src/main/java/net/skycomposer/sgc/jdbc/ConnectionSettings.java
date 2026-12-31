@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Properties;
 import java.util.function.Supplier;
 
@@ -18,7 +19,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  * The settings of a connection, from the URL {@code jdbc:sgc://host1[:port][,host2[:port]]/database[?option=value&...]}
  * and the connection properties, which win over the URL's options, among them the options of PostgreSQL's driver that
  * mean something through the gateway: {@code currentSchema}, {@code ApplicationName}, {@code readOnly}, {@code defaultRowFetchSize},
- * {@code loginTimeout}, {@code sslmode}, and {@code sslrootcert}.
+ * {@code loginTimeout}, {@code sslmode}, and {@code sslrootcert}, and the gateway's own {@code maxReadLagTransactions}.
  *
  * @param hosts               the gateway instances of the URL, in order; the driver connects to the first
  * @param database            the database, which names the gateway's reference
@@ -32,6 +33,8 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  * @param applicationName     the application's name, which the database session shows
  * @param currentSchema       the schema the session starts in, if set
  * @param readOnly            whether the session starts read-only
+ * @param maxReadLagTransactions the most lag, in transactions, the session accepts for a read the gateway routes to a
+ *                            subscriber of an exclusive replicable virtual schema; empty for any
  * @param defaultRowFetchSize the rows a result fetches at once, 0 for the gateway's default
  * @param fetchesAhead        the fetches a result keeps on their way while the application reads, 0 for none
  * @param loginTimeoutSeconds how long connecting may take, in seconds
@@ -40,7 +43,7 @@ import net.skycomposer.sgc.errors.ErrorMessage;
  */
 record ConnectionSettings(List<Address> hosts, String database, String provider, Login login, String user,
         Secret password, Optional<Secret> accessToken, Optional<Supplier<String>> tokenSupplier, String applicationName,
-        Optional<String> currentSchema, boolean readOnly, int defaultRowFetchSize, int fetchesAhead, int loginTimeoutSeconds,
+        Optional<String> currentSchema, boolean readOnly, OptionalLong maxReadLagTransactions, int defaultRowFetchSize, int fetchesAhead, int loginTimeoutSeconds,
         TlsSettings tls, String url) {
     /** The prefix of the driver's own URLs. */
     static final String PREFIX = "jdbc:sgc:";
@@ -111,7 +114,7 @@ record ConnectionSettings(List<Address> hosts, String database, String provider,
                 login(options.get("login"), token.isPresent() || supplier.isPresent()), options.getOrDefault("user", ""),
                 Secret.of(options.get("password")), token, supplier,
                 options.getOrDefault("applicationname", "sgc-jdbc"), present(options.get("currentschema")),
-                Boolean.parseBoolean(options.getOrDefault("readonly", "false")),
+                Boolean.parseBoolean(options.getOrDefault("readonly", "false")), lag(options),
                 number(options, "defaultrowfetchsize", 0), number(options, "fetchesahead", DEFAULT_FETCHES_AHEAD),
                 number(options, "logintimeout", 10), tls(options), url);
     }
@@ -185,6 +188,13 @@ record ConnectionSettings(List<Address> hosts, String database, String provider,
         }
         return new TlsSettings(!"require".equals(mode), present(options.get("sslrootcert")),
                 present(options.get("sslfingerprint")));
+    }
+
+    /** @return the accepted lag of {@code maxReadLagTransactions}, empty when it is not set */
+    private static OptionalLong lag(final Map<String, String> options) throws SQLException {
+        final String value = options.get("maxreadlagtransactions");
+        return value == null || value.isBlank() ? OptionalLong.empty()
+                : OptionalLong.of(number(options, "maxreadlagtransactions", 0));
     }
 
     private static int number(final Map<String, String> options, final String option, final int otherwise)

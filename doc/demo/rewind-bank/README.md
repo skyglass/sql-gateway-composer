@@ -4,6 +4,10 @@ The demo and driving example of SQL Gateway Composer: a small bank in which cust
 withdraw, transfer money to each other, and earn interest. Every OS-1 issue delivers its slice of Rewind Bank first,
 and the product is built from what Rewind Bank needs (`doc/design/testing_strategy.md`).
 
+**Data through the gateway (maintainer, 2026-12-27):** Rewind Bank creates its data through the gateway, unless a step
+needs otherwise, and writes and reads with the annotations of Semantic Graph Composer wherever they can express the
+query; native SQL stays for the analytical cases the annotations do not cover.
+
 ## The story
 
 1. **Bank:** Anna opens `acc-42`, deposits 100, and transfers 50 to Bob's `acc-7`; month-end interest is 10%.
